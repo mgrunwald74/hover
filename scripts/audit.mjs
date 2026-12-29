@@ -962,6 +962,10 @@ const run = async (engine) => {
         await emit('run_error', { req_id: 'blocked-window', message: 'A different app is covering this control' })
         assert.match(await page.locator('#answer .stop-help').innerText(), /overlapping panels/)
         await snap('covered-control-help')
+        await emit('run_error', {
+          req_id: 'capture-unavailable', message: 'Screen capture unavailable. Check Screen Recording permission.',
+        })
+        assert.match(await page.locator('#answer .stop-help').innerText(), /Read screen via Accessibility/)
         await page.evaluate(() => {
           lab.fire('step', {
             ...lab.step, req_id: 'guard-check', sequence: 1, phase: 'blocked', pick: null, clocks: {},
@@ -2948,6 +2952,20 @@ const run = async (engine) => {
         await snap('confirm-window')
         await page.keyboard.press('Escape')
         assert.deepEqual((await calls('review')).at(-1).data, { nonce: 'window', allow: false })
+        await emit('review', {
+          ...(await page.evaluate(() => lab.card)), nonce: 'accessibility-window',
+          rect: { x: 0, y: 0, w: 0, h: 0 },
+          label: 'Share this window?', context: 'Window snapshot',
+          details: 'Notes · Project checklist',
+          reason: 'Accessibility text only to Codex CLI. Cancel if this is the wrong window.',
+          probability: 1, expires: Date.now() + 45000,
+        })
+        assert.equal(await page.innerText('#review-context'), 'Notes · Project checklist')
+        assert.equal(await page.innerText('#risk-score'), 'Screen read')
+        assert.match(await page.innerText('#reason'), /Accessibility text only to Codex CLI/)
+        await snap('confirm-accessibility')
+        await page.keyboard.press('Escape')
+        assert.deepEqual((await calls('review')).at(-1).data, { nonce: 'accessibility-window', allow: false })
         checks.push(name + ' confirm trusted pointer and keyboard input, cancel and nonce')
       } else {
         await page.evaluate(() => lab.fire('focus_target', lab.step))

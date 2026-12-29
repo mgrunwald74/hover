@@ -205,7 +205,18 @@ Bring a disposable document to the front. Type **Read screen** in Hover. Check t
 
 **Approve once** shares the captured view shown by that card. Switching windows while the card is open does not replace it. Private windows and unsafe content can still stop the read locally. This confirmation applies to the typed **Read screen** command, including YOLO. [Test details `V39`](docs/VERIFICATION.md#records)
 
-**Keep working in that window.** After you approve **Read screen**, keep the same window in front for typed actions like **Type a draft here**, **Scroll down** or **Click Send**. If another window takes its place, even in the same app, Hover stops before sharing that other view with the model or sending input to it. To change targets, bring the new window forward and approve **Read screen** again. Cancelling keeps the previous target. A read never approves a click or keystroke.
+**Read without Screen Recording on Mac.** Turn on **Read the active window** in Hover and allow macOS Accessibility. Bring the window forward and type **Read screen via Accessibility** by itself. Look for **Accessibility text only** on the approval card. This one read skips screenshots and OCR even if images are enabled. Approving shares the redacted window title, available text and control labels with the listed model. The app may expose only part of the page. If the scan is incomplete or contains no visible text or controls, Hover stops. [Test details `V48`](docs/VERIFICATION.md#records)
+
+<details>
+<summary>See the Accessibility approval card</summary>
+
+![Hover asks to share Accessibility text only from a sample Notes window with Codex CLI.](docs/img/confirm-accessibility.png)
+
+</details>
+
+**Why can a normal text-only read ask for Screen Recording?** Turning off **Include window images** keeps images out of the model request. A normal **Read screen** can still use a local picture to recognize text when Accessibility returns too few controls. The Accessibility command applies only to that read. Other commands can still use OCR.
+
+**Keep working in that window.** After you approve either read, keep the same window in front for typed actions like **Type a draft here**, **Scroll down** or **Click Send**. If another window takes its place, even in the same app, Hover stops before sharing that other view with the model or sending input to it. To change targets, bring the new window forward and approve the same read command again. Cancelling keeps the previous target. A read never approves a click or keystroke.
 
 This check tracks the window in memory for the current chat. Tabs, documents and recipients inside it can change, so check them before sending. Changing chats, restarting Hover or changing connection settings can clear the target. Voice, connected tools, explicit app launches and dedicated browser commands use their own targeting rules. [Test details `V46`](docs/VERIFICATION.md#records)
 
