@@ -1044,3 +1044,71 @@ async fn confirmed_window_only_changes_on_approval_and_rechecks_focus_after_revi
     assert!(result.is_err());
     assert_eq!(dev.dispatches.load(SeqCst), 0);
 }
+
+#[tokio::test]
+async fn reviewed_typing_reports_only_a_change_category_and_never_retries() {
+    type Change = fn(&mut Frame);
+    let cases: &[(&str, Change)] = &[
+        ("Window title changed", |f| {
+            f.window.title = "Private example".into()
+        }),
+        ("Window position or size changed", |f| {
+            f.window.bounds.w += 1.
+        }),
+        ("Field position or size changed", |f| {
+            f.targets[0].rect.x += 1.
+        }),
+        ("Field match changed", |f| {
+            f.targets[0].label = "Private example".into()
+        }),
+        ("Field match changed", |f| f.targets.clear()),
+        ("Field match changed", |f| f.targets.swap(0, 1)),
+        ("Field values changed", |f| {
+            f.field_values.push("Private example".into())
+        }),
+        ("Other controls changed", |f| {
+            f.targets[1].label = "Private example".into()
+        }),
+        ("Screen text or layout changed", |f| {
+            f.spans.push(span("Private example", 20., 50.))
+        }),
+        ("Page or draft changed", |f| f.x_page.draft = true),
+    ];
+    for &(reason, change) in cases {
+        let dev = Arc::new(FixtureDevice::single(composer("Orca", 17, 6)));
+        let brain = Arc::new(SpyBrain::with_moves(vec![AgentMove::Type {
+            goal: "Type in Draft".into(),
+            target: Some("el_001".into()),
+            text: "Example draft".into(),
+            submit: false,
+            reason: String::new(),
+        }]));
+        let (rt, _dir) = runtime_with(dev.clone(), brain.clone(), Mode::Drive);
+        confirm_read(&rt, true).await;
+        let (result, ()) = tokio::join!(
+            rt.run("draft".into(), "Type a draft here".into(), Origin::Local),
+            async {
+                let card = action_card(&rt, "Orca").await;
+                change(&mut dev.last_frame.lock().unwrap());
+                rt.respond(&card.nonce, true).unwrap();
+            }
+        );
+        let error = result.unwrap_err().to_string();
+        assert_eq!(dev.dispatches.load(SeqCst), 0, "{reason}");
+        assert_eq!(brain.move_calls.load(SeqCst), 1);
+        assert!(rt.card().is_none());
+        let history = rt.store.history().unwrap();
+        let stop = history
+            .iter()
+            .find(|e| e.req_id == "draft" && e.phase == "stopped")
+            .unwrap();
+        assert_eq!(stop.reason, reason, "{error}");
+        assert_eq!(
+            error,
+            format!("Typing stopped after review. {reason}. No text sent for this step.")
+        );
+        assert_eq!(stop.message, error);
+        assert!(stop.app.is_empty() && stop.source.is_empty() && stop.preview.is_empty());
+        assert!(stop.pick.is_none() && stop.rect.is_none());
+    }
+}

@@ -2855,7 +2855,9 @@ impl Runtime {
             job.log(
                 "stopped",
                 &k.redactor.display(&e.to_string()),
-                if e.to_string() == guard::MODEL_BLOCK {
+                if let Some(change) = e.downcast_ref::<agent::TypingChange>() {
+                    change.0
+                } else if e.to_string() == guard::MODEL_BLOCK {
                     "Model · possible instructions"
                 } else {
                     ""

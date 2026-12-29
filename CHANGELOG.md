@@ -2,6 +2,10 @@
 
 All notable changes to Hover are documented here.
 
+## [0.9.20] - 2026-12-29
+
+- When a fresh window check stops reviewed typing, Hover now tells you what changed in the message and Activity. The new detail is a category such as “Window title changed” or “Other controls changed”. The same safety checks still apply. Thanks to @bulucommits for the follow-up on #42.
+
 ## [0.9.19] - 2026-12-28
 
 - Fixed #42. After you approve **Read screen**, typed follow-up actions such as **Click Send** stop if a different window is in front. To switch targets, approve **Read screen** again. Thanks to @bulucommits for the reproduction.

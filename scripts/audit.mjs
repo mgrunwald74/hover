@@ -995,6 +995,17 @@ const run = async (engine) => {
         assert.match(await reason.innerText(), /permission menus and chat panels/)
         assert(await reason.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1))
         await snap('activity-control')
+        const typingStop = {
+          req_id: 'typing-change', sequence: 2, at: new Date().toISOString(), phase: 'stopped', pick: null, clocks: {}, app: '',
+          message: 'Typing stopped after review. Field position or size changed. No text sent for this step.',
+          reason: 'Field position or size changed',
+        }
+        await emit('step', typingStop)
+        await emit('run_error', { req_id: typingStop.req_id, message: typingStop.message })
+        assert.match(await page.innerText('#answer'), /Field position or size changed.*No text sent/)
+        const typingReason = page.locator('.phase.stopped + .entry-label small').first()
+        assert.equal(await typingReason.innerText(), typingStop.reason)
+        assert(await typingReason.evaluate((el) => el.scrollWidth <= el.clientWidth))
         // Select the earlier timed step again for the detail and replay checks.
         await page.locator('.entry').filter({ hasText: 'Mark all threads read' }).first().click()
         assert(await page.isVisible('.telemetry'))
