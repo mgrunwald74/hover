@@ -12,7 +12,7 @@ test('A late refusal of an old approval leaves the newer card’s reason alone',
   const card = {
     reviewId: 'first',
     confirmed: false,
-    $: () => reason,
+    $: (selector) => selector === '#window-picker' ? { hidden: true } : reason,
     all: () => [],
     send: () => new Promise((_, reject) => (refuse = reject)),
   }

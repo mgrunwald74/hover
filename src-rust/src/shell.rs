@@ -1057,9 +1057,18 @@ impl Desktop {
         }
         if label == "confirm" {
             return match op {
-                "card" => Ok(json!(rt.card())),
+                "card" => Ok(json!(rt.card_payload())),
                 "review" => {
-                    rt.respond(arg(&data, "nonce")?, data["allow"] == true)?;
+                    let nonce = arg(&data, "nonce")?;
+                    if data["allow"] == true && data.get("windowIndex").is_some() {
+                        let index = data["windowIndex"]
+                            .as_u64()
+                            .and_then(|n| usize::try_from(n).ok())
+                            .context("Invalid window choice")?;
+                        rt.choose_window(nonce, index)?;
+                    } else {
+                        rt.respond(nonce, data["allow"] == true)?;
+                    }
                     Ok(json!({"acked":true}))
                 }
                 _ => bail!("Review window only"),

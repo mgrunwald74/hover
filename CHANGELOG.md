@@ -2,6 +2,11 @@
 
 All notable changes to Hover are documented here.
 
+## [0.9.22] - 2026-12-30
+
+- On Mac, type **Pick window via Accessibility** to choose a window before Hover reads its text. **Scan locally** leaves focus alone and uses no images or OCR. A separate card asks before sharing with the model. Thanks to @bulucommits for the follow-up on #42.
+- Hover stops if the selected window changes or matches multiple windows. The existing **Read screen via Accessibility** command still uses the active window.
+
 ## [0.9.21] - 2026-12-29
 
 - On Mac, type **Read screen via Accessibility** to review and share window text without taking a screenshot or running OCR. Hover stops if the scan is incomplete or has no visible text or controls. Thanks to @bulucommits for reporting the capture failure in #42.

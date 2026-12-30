@@ -1290,6 +1290,21 @@ function displayReview(card) {
   $('#action-title').title = plain(card.label)
   const details = $('[data-action="details"]'),
     context = $('#review-context')
+  const picker = $('#window-picker')
+  const picking = Array.isArray(card.windows) && card.windows.length > 0
+  // A double click on Scan locally must not approve the next card.
+  const enableAfter = picker.hidden ? 0 : performance.now() + 650
+  picker.replaceChildren()
+  $('#window-choice').hidden = !picking
+  picker.hidden = !picking
+  context.hidden = picking
+  $('#review-verb').textContent = picking ? 'Scan locally' : 'Approve once'
+  if (picking) {
+    const prompt = new Option('Select a window…', '', true, true)
+    prompt.disabled = true
+    picker.append(prompt)
+    card.windows.forEach((label, index) => picker.append(new Option(label, String(index))))
+  }
   details.hidden = !card.details
   function expand(open) {
     details.textContent = open ? 'Summary' : 'Details'
@@ -1311,7 +1326,7 @@ function displayReview(card) {
     card.label === 'Share this window?'
   expand(!!card.details && (question || snapshot || /^(Type in |Drag )/.test(card.details)))
   $('#reason').textContent = plain(card.reason)
-  $('#risk-score').textContent = snapshot ? 'Screen read' : question ? 'External request' : Math.round(card.probability * 100) + '% risk'
+  $('#risk-score').textContent = picking ? 'Local only' : snapshot ? 'Screen read' : question ? 'External request' : Math.round(card.probability * 100) + '% risk'
   clearInterval(reviewTimer)
   function tick() {
     const remaining = Math.ceil((card.expires - Date.now()) / 1000)
@@ -1320,20 +1335,32 @@ function displayReview(card) {
       Math.max(0, Math.min(100, (card.expires - Date.now()) / 450)) + '%',
     )
     $('.timer').textContent = remaining > 0 ? remaining + 's' : 'Expired'
-    for (const b of all('button')) b.disabled = confirmed || remaining <= 0
+    const locked = confirmed || remaining <= 0
+    picker.disabled = !picking || locked
+    for (const b of all('button'))
+      b.disabled = locked || (b.dataset.action === 'approve' &&
+        ((picking && !picker.value) || performance.now() < enableAfter))
     if (remaining <= 0) clearInterval(reviewTimer)
   }
+  picker.onchange = tick
   tick()
   reviewTimer = setInterval(tick, 200)
   $('[data-action="cancel"]').focus({ preventScroll: true })
 }
 async function review(allow) {
   if (!reviewId || confirmed) return
+  const picker = $('#window-picker')
+  const data = { nonce: reviewId, allow }
+  if (allow && !picker.hidden) {
+    if (!picker.value) return
+    data.windowIndex = Number(picker.value)
+  }
+  picker.disabled = true
   confirmed = true
   const nonce = reviewId
   all('button').forEach((b) => (b.disabled = true))
   try {
-    await send('review', { nonce, allow })
+    await send('review', data)
   } catch {
     if (reviewId === nonce) $('#reason').textContent = 'This approval is no longer active.'
   }

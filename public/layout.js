@@ -171,8 +171,9 @@ export function confirm() {
   <div class="review-heading">${icon('shield-warning')} Review action <button data-action="details" type="button" class="details" aria-expanded="false" aria-controls="review-context">Details</button><span class="timer" role="timer"></span></div>
   <h1 id="action-title">Waiting for a target</h1>
   <div id="review-context" role="region" aria-label="Action details"></div>
+  <span id="window-choice" class="choice" hidden><select id="window-picker" aria-label="Window to scan locally" hidden disabled></select>${icon('caret-down')}</span>
   <div class="risk"><span id="reason">Check the request before continuing.</span><b id="risk-score"></b></div>
-  <div class="review-actions"><button data-action="cancel" class="soft" disabled>Cancel</button><button data-action="approve" class="primary" title="${pauseHint}" aria-description="${pauseHint}" disabled>Approve once ${icon('arrow-right')}</button></div>
+  <div class="review-actions"><button data-action="cancel" class="soft" disabled>Cancel</button><button data-action="approve" class="primary" title="${pauseHint}" aria-description="${pauseHint}" disabled><span id="review-verb">Approve once</span> ${icon('arrow-right')}</button></div>
 </section>`
 }
 export const fireIcon = '<img class="fire-icon" src="./firecrawl.png" alt="">'

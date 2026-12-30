@@ -53,7 +53,15 @@ extern "C" {
     fn rd_hit(pid: i32, wid: u32, x: f64, y: f64) -> i32;
     fn rd_post_info(pid: i32) -> *mut c_char;
     fn rd_window_private(pid: i32, x: f64, y: f64, w: f64, h: f64) -> i32;
-    fn rd_ax(pid: i32, x: f64, y: f64, w: f64, h: f64, expected: *const c_char) -> *mut c_char;
+    fn rd_ax(
+        pid: i32,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        expected: *const c_char,
+        picked: bool,
+    ) -> *mut c_char;
     fn rd_capture(
         wid: u32,
         x: f64,
@@ -172,20 +180,22 @@ impl Pixels {
         }
     }
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Scan {
+#[derive(Clone, Copy)]
+enum Scan<'a> {
     Standard { pixels: bool },
     AccessibilityOnly,
+    Picked(&'a WindowInfo),
 }
 
-impl Scan {
+impl Scan<'_> {
+    fn text_only(self) -> bool {
+        !matches!(self, Self::Standard { .. })
+    }
     fn images(self) -> bool {
         matches!(self, Self::Standard { pixels: true })
     }
     fn ocr(self, frame: &Frame) -> bool {
-        self != Self::AccessibilityOnly
-            && needs_ocr(frame)
-            && (self.images() || frame.x_page.text.is_empty())
+        !self.text_only() && needs_ocr(frame) && (self.images() || frame.x_page.text.is_empty())
     }
 }
 
@@ -197,18 +207,22 @@ fn capture(win: &WindowInfo, ocr: bool, need_jpeg: bool) -> Result<(Pixels, f64)
             .context("Couldn’t take a picture of that window. Try again.")?;
     Ok((data.check()?, elapsed(now)))
 }
-fn tree(win: &WindowInfo) -> (Tree, f64) {
+fn tree(win: &WindowInfo, picked: bool) -> Result<(Tree, f64)> {
     let b = win.bounds;
     let now = Instant::now();
-    let raw = unsafe { rd_ax(win.pid as i32, b.x, b.y, b.w, b.h, std::ptr::null()) };
+    let raw = unsafe { rd_ax(win.pid as i32, b.x, b.y, b.w, b.h, std::ptr::null(), picked) };
     let result = if raw.is_null() {
+        ensure!(
+            !picked,
+            "Could not match a single window. Move overlapping windows apart and pick again."
+        );
         Tree::read(None)
     } else {
         let tree = Tree::read(Some(unsafe { CStr::from_ptr(raw) }.to_bytes()));
         unsafe { rd_free(raw) };
         tree
     };
-    (result, elapsed(now))
+    Ok((result, elapsed(now)))
 }
 pub(crate) fn region() -> String {
     CACHED_REGION.clone()
@@ -324,14 +338,14 @@ impl Native {
         bail!("The original browser window or selected page changed")
     }
 
-    fn read_window(&self, scan: Scan, display: Option<u32>) -> Result<Frame> {
+    fn read_window(&self, scan: Scan<'_>, display: Option<u32>) -> Result<Frame> {
         let _guard = SCAN.lock().unwrap();
         self.scan_window(scan, display, None, RESCANS)
     }
 
     fn scan_window(
         &self,
-        scan: Scan,
+        scan: Scan<'_>,
         display: Option<u32>,
         retry: Option<&WindowInfo>,
         rescans: u8,
@@ -339,18 +353,19 @@ impl Native {
         let perms = self.permissions();
         let pixels = scan.images();
         ensure!(
-            scan != Scan::AccessibilityOnly || perms.accessibility,
+            !scan.text_only() || perms.accessibility,
             "Allow Accessibility for Hover to read window text on this Mac."
         );
         ensure!(
             perms.accessibility || perms.capture,
             "Allow Accessibility for Hover to read controls. You can still open apps and search the web."
         );
-        let selected = || match display {
-            Some(id) => {
+        let selected = || match (scan, display) {
+            (Scan::Picked(chosen), _) => verify_picked(chosen, &self.displays(true)?),
+            (_, Some(id)) => {
                 decode(unsafe { rd_top_on(id) }).context("No visible app window on that display")
             }
-            None => top(),
+            (_, None) => top(),
         };
         let win = selected()?;
         ensure!(
@@ -374,10 +389,14 @@ impl Native {
             window: win.clone(),
             ..Default::default()
         };
-        let ((ax, ax_ms), capture_result) = thread::scope(|scope| {
+        let (scan_result, capture_result) = thread::scope(|scope| {
             let task = pixels.then(|| scope.spawn(|| capture(&win, false, true)));
-            (tree(&win), task.and_then(|h| h.join().ok()))
+            (
+                tree(&win, matches!(scan, Scan::Picked(_))),
+                task.and_then(|h| h.join().ok()),
+            )
         });
+        let (ax, ax_ms) = scan_result?;
         if frame.window.title.is_empty() && !ax.title.is_empty() {
             frame.window.title.clone_from(&ax.title);
             ensure!(
@@ -433,7 +452,7 @@ impl Native {
                 );
                 return self.scan_window(scan, display, Some(&current), rescans - 1);
             }
-            let (retry, ms) = tree(&win);
+            let (retry, ms) = tree(&win, matches!(scan, Scan::Picked(_)))?;
             frame.clocks.ax_scan += ms;
             if retry.secure {
                 self.release_capture();
@@ -472,7 +491,7 @@ impl Native {
                 Err(_) => frame.source.push_str(" (OCR unavailable)"),
             }
         }
-        if scan == Scan::AccessibilityOnly {
+        if scan.text_only() {
             // Do not copy nearby (possibly off-window) labels into controls.
             // The read path checks the full scan before selecting visible text.
             ensure!(
@@ -502,6 +521,33 @@ impl Native {
         Ok(frame)
     }
 }
+// AX knows the process and frame but may not expose a window number.
+// Require a unique match on both sides. Never substitute a front window.
+fn verify_picked(chosen: &WindowInfo, displays: &[Display]) -> Result<WindowInfo> {
+    let a = chosen.bounds;
+    let mut matches = displays
+        .iter()
+        .flat_map(|screen| &screen.windows)
+        .filter(|w| {
+            let b = w.bounds;
+            w.pid == chosen.pid
+                && (a.x - b.x).abs() <= 4.
+                && (a.y - b.y).abs() <= 4.
+                && (a.w - b.w).abs() <= 4.
+                && (a.h - b.h).abs() <= 4.
+        });
+    let first = matches.next();
+    ensure!(
+        matches.next().is_none(),
+        "Overlapping windows of the same app. Move them apart and pick again."
+    );
+    ensure!(
+        first == Some(chosen),
+        "Selected window changed. Pick it again."
+    );
+    Ok(chosen.clone())
+}
+
 const RESCANS: u8 = 3;
 const PRIVATE: i32 = 1;
 /// Zero is the only answer that lets a scan continue.
@@ -624,6 +670,39 @@ fn accessibility_only_never_requests_an_image_or_local_ocr() {
     }
     frame.restricted = true;
     assert!(!text.ocr(&frame));
+}
+
+#[test]
+fn picked_window_rejects_replacements_and_twins_without_capture() {
+    let chosen = WindowInfo {
+        id: 10,
+        pid: 17,
+        app: "Orca".into(),
+        bounds: Rect {
+            x: -500.,
+            y: 5.,
+            w: 400.,
+            h: 300.,
+        },
+        ..Default::default()
+    };
+    let check = |windows| {
+        verify_picked(
+            &chosen,
+            &[Display {
+                windows,
+                ..Default::default()
+            }],
+        )
+    };
+    let mut other = chosen.clone();
+    other.id += 1;
+    assert!(check(vec![]).is_err());
+    assert!(check(vec![other.clone()]).is_err());
+    assert!(check(vec![chosen.clone(), other.clone()]).is_err());
+    other.bounds.x += 450.;
+    assert_eq!(check(vec![other, chosen.clone()]).unwrap(), chosen);
+    assert!(!Scan::Picked(&chosen).images() && !Scan::Picked(&chosen).ocr(&Frame::default()));
 }
 
 #[test]
@@ -858,6 +937,16 @@ impl DesktopDriver for Native {
     }
     fn observe_accessibility(&self) -> Result<Frame> {
         self.read_window(Scan::AccessibilityOnly, None)
+    }
+    fn accessibility_windows(&self) -> Result<Vec<Display>> {
+        ensure!(
+            self.permissions().accessibility,
+            "Allow Accessibility for Hover to read window text on this Mac."
+        );
+        self.displays(true)
+    }
+    fn observe_picked_window(&self, window: &WindowInfo) -> Result<Frame> {
+        self.read_window(Scan::Picked(window), None)
     }
     fn observe_display(&self, display: u32, pixels: bool) -> Result<Frame> {
         self.read_window(Scan::Standard { pixels }, Some(display))
@@ -1198,7 +1287,7 @@ impl DesktopDriver for Native {
         let _guard = SCAN.lock().unwrap();
         let expected = std::ffi::CString::new(url)?;
         let tree: Option<Tree> =
-            decode(unsafe { rd_ax(pid as i32, 0., 0., 0., 0., expected.as_ptr()) });
+            decode(unsafe { rd_ax(pid as i32, 0., 0., 0., 0., expected.as_ptr(), false) });
         let info = self.post_info(pid)?;
         if info.document.is_empty() {
             return Ok(None);

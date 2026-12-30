@@ -1500,8 +1500,7 @@ static void rememberEnhanced(pid_t pid) {
     os_unfair_lock_unlock(&enhancedLock);
 }
 // A toolbar is present long before the page it belongs to.
-static BOOL webTreeReady(AXUIElementRef app) {
-    id window = attribute(app, @"AXFocusedWindow") ?: attribute(app, @"AXMainWindow");
+static BOOL windowTreeReady(id window) {
     if (!window) return NO;
     NSMutableArray *queue = [NSMutableArray arrayWithObject:window];
     CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
@@ -1516,17 +1515,23 @@ static BOOL webTreeReady(AXUIElementRef app) {
     }
     return NO;
 }
+static BOOL webTreeReady(AXUIElementRef app) {
+    return windowTreeReady(attribute(app, @"AXFocusedWindow") ?: attribute(app, @"AXMainWindow"));
+}
 // Chrome and Electron build their page tree only when asked, and finish after
 // the request returns. Wait once for it. A busy application that missed the
 // request is asked again on the next read.
-static void prepareTree(AXUIElementRef app, pid_t pid) {
-    if (pidEnhanced(pid)) return;
+static BOOL requestTree(AXUIElementRef app, pid_t pid) {
+    if (pidEnhanced(pid)) return NO;
     AXError enhanced = AXUIElementSetAttributeValue(app, CFSTR("AXEnhancedUserInterface"), kCFBooleanTrue);
     AXError manual = AXUIElementSetAttributeValue(app, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
-    if (enhanced == kAXErrorCannotComplete || manual == kAXErrorCannotComplete) return;
+    if (enhanced == kAXErrorCannotComplete || manual == kAXErrorCannotComplete) return NO;
     rememberEnhanced(pid);
     NSRunningApplication *owner = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
-    if (manual != kAXErrorSuccess && !isBrowserBundle(owner.bundleIdentifier)) return;
+    return manual == kAXErrorSuccess || isBrowserBundle(owner.bundleIdentifier);
+}
+static void prepareTree(AXUIElementRef app, pid_t pid) {
+    if (!requestTree(app, pid)) return;
     CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
     while (!webTreeReady(app) && CFAbsoluteTimeGetCurrent() - start < 1.5) usleep(40000);
 }
@@ -1580,19 +1585,54 @@ bool rd_textedit_stopped(void) {
     }
 }
 
-char *rd_ax(int pid, double x, double y, double w, double h, const char *expectedPost) {
+// A picker choice never uses focused-window or best-overlap fallback.
+// Query only identity metadata until exactly one standard window matches.
+static id pickedWindow(AXUIElementRef app, CGRect bounds) {
+    NSArray *windows = attribute(app, @"AXWindows");
+    if (![windows isKindOfClass:NSArray.class] || CGRectIsEmpty(bounds)) return nil;
+    id selected = nil;
+    for (id entry in windows) {
+        AXUIElementRef element = (__bridge AXUIElementRef)entry;
+        CGRect r = axBounds(element);
+        if (CGRectIsEmpty(r)) return nil;
+        if (!nearlySameFrame(r, bounds)) continue;
+        if (selected || ![attribute(element, @"AXSubrole") isEqual:@"AXStandardWindow"]) return nil;
+        selected = entry;
+    }
+    return selected;
+}
+
+char *rd_ax(int pid, double x, double y, double w, double h, const char *expectedPost, bool picked) {
     @autoreleasepool {
         if (!AXIsProcessTrusted())
             return NULL;
         AXUIElementRef app = axApplication(pid, 0.12);
-        prepareTree(app, pid);
-        id win = attribute(app, @"AXFocusedWindow") ?: attribute(app, @"AXMainWindow");
+        if (!app) return NULL;
         CGRect bounds = CGRectMake(x, y, w, h);
+        id win = nil;
+        if (picked) {
+            // Electron may not list its windows until manual accessibility
+            // is enabled. Never probe the focused window for readiness here.
+            BOOL waitForTree = requestTree(app, pid);
+            win = pickedWindow(app, bounds);
+            if (win && waitForTree) {
+                CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
+                while (!windowTreeReady(win) && CFAbsoluteTimeGetCurrent() - start < 1.5) usleep(40000);
+                id current = pickedWindow(app, bounds);
+                if (!current || !CFEqual((__bridge CFTypeRef)win, (__bridge CFTypeRef)current)) win = nil;
+            }
+            if (!win) { CFRelease(app); return NULL; }
+        } else {
+            prepareTree(app, pid);
+            win = attribute(app, @"AXFocusedWindow") ?: attribute(app, @"AXMainWindow");
+        }
         // A busy application is not the same as one without any controls.
         BOOL unanswered = NO;
         NSString *pinnedPost = expectedPost ? [NSString stringWithUTF8String:expectedPost] : nil;
         NSString *pinnedAnalytics = [pinnedPost stringByAppendingString:@"/analytics"];
-        if (expectedPost) {
+        if (picked) {
+            CFRelease(app);
+        } else if (expectedPost) {
             CFRelease(app);
             if (!win)
                 return NULL;
@@ -1769,6 +1809,7 @@ char *rd_ax(int pid, double x, double y, double w, double h, const char *expecte
                 }
             }
         }
+        if (picked && !nearlySameFrame(axBounds((__bridge AXUIElementRef)win), bounds)) return NULL;
         return encoded(@{
             @"bounds":box(bounds),
             @"title" : validText(attribute((__bridge AXUIElementRef)win, @"AXTitle")),

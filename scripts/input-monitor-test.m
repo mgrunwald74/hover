@@ -317,15 +317,40 @@ static NSDictionary *scanned(NSArray *children) {
     }
     currentApp = @{@"AXFocusedWindow": @{@"AXRole": @"AXWindow", @"AXPosition": at, @"AXSize": extent,
                                          @"AXChildren": items}};
-    char *raw = rd_ax(getpid(), 0, 0, 400, 300, NULL);
+    char *raw = rd_ax(getpid(), 0, 0, 400, 300, NULL, false);
     assert(raw);
     NSDictionary *tree = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:raw length:strlen(raw)]
                                                          options:0 error:nil];
     rd_free(raw);
     return tree;
 }
+static void checkPickedWindow(void) {
+    CGPoint pos = CGPointMake(0, 0), left = CGPointMake(-500, 0);
+    CGSize size = CGSizeMake(400, 300);
+    id at = CFBridgingRelease(AXValueCreate(kAXValueCGPointType, &pos));
+    id other = CFBridgingRelease(AXValueCreate(kAXValueCGPointType, &left));
+    id extent = CFBridgingRelease(AXValueCreate(kAXValueCGSizeType, &size));
+    NSDictionary *front = @{@"AXRole":@"AXWindow", @"AXSubrole":@"AXStandardWindow",
+        @"AXPosition":at, @"AXSize":extent, @"AXTitle":@"Wrong window"};
+    NSDictionary *picked = @{@"AXRole":@"AXWindow", @"AXSubrole":@"AXStandardWindow",
+        @"AXPosition":other, @"AXSize":extent, @"AXTitle":@"Selected window",
+        @"AXChildren":@[@{@"AXRole":@"AXStaticText", @"AXPosition":other,
+            @"AXSize":extent, @"AXValue":@"Selected body"}]};
+    NSMutableArray *windows = [NSMutableArray arrayWithObjects:front, picked, nil];
+    currentApp = @{@"AXFocusedWindow":front, @"AXWindows":windows};
+    char *raw = rd_ax(getpid(), -500, 0, 400, 300, NULL, true);
+    assert(raw && strstr(raw, "Selected body") && !strstr(raw, "Wrong window"));
+    rd_free(raw);
+    [windows addObject:picked];
+    assert(!rd_ax(getpid(), -500, 0, 400, 300, NULL, true));
+    [windows removeLastObject];
+    [windows removeLastObject];
+    assert(!rd_ax(getpid(), -500, 0, 400, 300, NULL, true));
+    assert(!rd_ax(getpid(), 10, 0, 400, 300, NULL, true)); // Close overlap is not enough.
+}
 static void checkScanLimits(void) {
     accessibilityGranted = true;
+    checkPickedWindow();
     NSMutableArray *items = [NSMutableArray array];
     for (int i = 0; i < 300; i++) [items addObject:@{@"AXRole": @"AXButton", @"AXTitle": @"Row"}];
     NSDictionary *many = scanned(items);

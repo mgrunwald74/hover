@@ -525,9 +525,13 @@ const run = async (engine) => {
             })
             .map((e) => e.id || e.className || e.tagName)
           if (document.querySelector('.confirm-card')) {
-            const boxes = Array.from(document.querySelector('.confirm-card').children).map((el) =>
-              el.getBoundingClientRect(),
-            )
+            // The picker and review text share one row. A hidden element
+            // has a zero rect at the origin, outside the card layout.
+            const card = document.querySelector('.confirm-card')
+            const rows = Array.from(card.children).filter(visible)
+            const boxes = rows.map((el) => el.getBoundingClientRect())
+            if (rows.length !== 5 || rows.filter((el) => ['review-context', 'window-choice'].includes(el.id)).length !== 1)
+              overflow.push('review-rows')
             if (
               boxes.some((b, i) => i > 0 && b.top < boxes[i - 1].bottom - 0.1) ||
               boxes.some((b) => b.left < 0 || b.right > innerWidth + 1)
@@ -2952,6 +2956,28 @@ const run = async (engine) => {
         await snap('confirm-window')
         await page.keyboard.press('Escape')
         assert.deepEqual((await calls('review')).at(-1).data, { nonce: 'window', allow: false })
+        const pick = {
+          ...(await page.evaluate(() => lab.card)), nonce: 'choose-window',
+          rect: { x: 0, y: 0, w: 0, h: 0 },
+          label: 'Choose a window', context: 'Local window selection', details: '',
+          reason: 'Scan text locally. Hover will ask again before sharing.',
+          windows: ['Mail · Display 1 · 800×620 at 0, 0', 'Notes · Display 2 · 720×540 at 32, 60'],
+          probability: 1, expires: Date.now() + 45000,
+        }
+        await emit('review', pick)
+        const select = page.getByRole('combobox', { name: 'Window to scan locally' })
+        assert.equal(await select.inputValue(), '')
+        assert(await page.locator('[data-action=approve]').isDisabled())
+        await page.keyboard.press('Escape')
+        assert.deepEqual((await calls('review')).at(-1).data, { nonce: 'choose-window', allow: false })
+        await emit('review', { ...pick, nonce: 'second-choice' })
+        await select.selectOption('1')
+        assert.equal(await page.innerText('#risk-score'), 'Local only')
+        assert.equal(await page.innerText('#review-verb'), 'Scan locally')
+        await page.waitForFunction(() => !document.querySelector('[data-action=approve]').disabled)
+        await snap('confirm-pick-window')
+        await action('approve')
+        assert.deepEqual((await calls('review')).at(-1).data, { nonce: 'second-choice', allow: true, windowIndex: 1 })
         await emit('review', {
           ...(await page.evaluate(() => lab.card)), nonce: 'accessibility-window',
           rect: { x: 0, y: 0, w: 0, h: 0 },
@@ -2960,6 +2986,11 @@ const run = async (engine) => {
           reason: 'Accessibility text only to Codex CLI. Cancel if this is the wrong window.',
           probability: 1, expires: Date.now() + 45000,
         })
+        assert(await page.locator('[data-action=approve]').isDisabled())
+        await page.waitForFunction(() => !document.querySelector('[data-action=approve]').disabled)
+        assert(await page.locator('#window-picker').isHidden())
+        assert.equal(await page.locator('#window-picker option').count(), 0)
+        assert.equal(await page.innerText('#review-verb'), 'Approve once')
         assert.equal(await page.innerText('#review-context'), 'Notes · Project checklist')
         assert.equal(await page.innerText('#risk-score'), 'Screen read')
         assert.match(await page.innerText('#reason'), /Accessibility text only to Codex CLI/)

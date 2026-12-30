@@ -207,8 +207,16 @@ Bring a disposable document to the front. Type **Read screen** in Hover. Check t
 
 **Read without Screen Recording on Mac.** Turn on **Read the active window** in Hover and allow macOS Accessibility. Bring the window forward and type **Read screen via Accessibility** by itself. Look for **Accessibility text only** on the approval card. This one read skips screenshots and OCR even if images are enabled. Approving shares the redacted window title, available text and control labels with the listed model. The app may expose only part of the page. If the scan is incomplete or contains no visible text or controls, Hover stops. [Test details `V48`](docs/VERIFICATION.md#records)
 
+**Choose a Mac window before Hover reads it.** With the same permissions, type **Pick window via Accessibility** by itself. This works when another app is in front. No window is selected by default.
+
+1. Choose the app and window. The list shows the display number, size and position from the top left of that display. Window titles stay out of the list.
+2. Choose **Scan locally**. Hover reads only that window through Accessibility, without screenshots, OCR or a focus change. If the window disappears, moves or cannot be distinguished from another, Hover stops. Move matching windows apart and pick again.
+3. Check the app, title if available, and model on the separate **Accessibility text only** card. Choose **Approve once** to share the captured text or **Cancel** to keep it local. Safety checks apply in both Safety and YOLO. [Test details `V49`](docs/VERIFICATION.md#records)
+
 <details>
-<summary>See the Accessibility approval card</summary>
+<summary>See the window picker and the separate sharing card</summary>
+
+![Hover shows a Notes window on Display 2 and offers to scan it locally.](docs/img/confirm-pick-window.png)
 
 ![Hover asks to share Accessibility text only from a sample Notes window with Codex CLI.](docs/img/confirm-accessibility.png)
 
@@ -216,7 +224,7 @@ Bring a disposable document to the front. Type **Read screen** in Hover. Check t
 
 **Why can a normal text-only read ask for Screen Recording?** Turning off **Include window images** keeps images out of the model request. A normal **Read screen** can still use a local picture to recognize text when Accessibility returns too few controls. The Accessibility command applies only to that read. Other commands can still use OCR.
 
-**Keep working in that window.** After you approve either read, keep the same window in front for typed actions like **Type a draft here**, **Scroll down** or **Click Send**. If another window takes its place, even in the same app, Hover stops before sharing that other view with the model or sending input to it. To change targets, bring the new window forward and approve the same read command again. Cancelling keeps the previous target. A read never approves a click or keystroke.
+**Keep working in that window.** After you approve a read, bring that window to the front and keep it there for typed actions like **Type a draft here**, **Scroll down** or **Click Send**. If another window takes its place, even in the same app, Hover stops before sharing that other view with the model or sending input to it. To change targets, bring the new window forward and approve the same read command again. Cancelling keeps the previous target. A read never approves a click or keystroke.
 
 This check tracks the window in memory for the current chat. Tabs, documents and recipients inside it can change, so check them before sending. Changing chats, restarting Hover or changing connection settings can clear the target. Voice, connected tools, explicit app launches and dedicated browser commands use their own targeting rules. [Test details `V46`](docs/VERIFICATION.md#records)
 
@@ -323,7 +331,7 @@ If you see **Control label or context · skipping a safety check**, an ordinary 
 
 ![Desktop access with Incognito shield enabled, window images disabled and local previews disabled.](docs/img/access.png)
 
-Window titles, control labels and text read by OCR may go to the configured model even when screenshots are off. Check the active window before starting. Local rules check for prompt injection, with an additional check from Decision 2 when enabled (`V10`).
+Window titles, control labels and text read by OCR may go to the configured model even when screenshots are off. Check the active window or the one you picked before sharing. Local rules check for prompt injection, with an additional check from Decision 2 when enabled (`V10`).
 
 Hover requests capture protection for its own windows by default. Set `HOVER_ALLOW_CAPTURE=1` to include Hover in a recording. [Read the security policy](SECURITY.md).
 

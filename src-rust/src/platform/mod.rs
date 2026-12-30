@@ -457,6 +457,13 @@ pub trait DesktopDriver: Send + Sync + 'static {
     fn observe_accessibility(&self) -> Result<Frame> {
         anyhow::bail!("Read screen via Accessibility is available on Mac only.")
     }
+    /// Local window metadata only. Listing must never walk an Accessibility tree.
+    fn accessibility_windows(&self) -> Result<Vec<Display>> {
+        anyhow::bail!("Pick window via Accessibility is available on Mac only.")
+    }
+    fn observe_picked_window(&self, _window: &WindowInfo) -> Result<Frame> {
+        anyhow::bail!("Pick window via Accessibility is available on Mac only.")
+    }
     fn textedit_stopped(&self) -> bool {
         false
     }
