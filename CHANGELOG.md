@@ -2,6 +2,11 @@
 
 All notable changes to Hover are documented here.
 
+## [0.9.24] - 2026-12-30
+
+- Mac Safety mode can offer **Review draft again** once when a separate button moves, resizes or updates its elapsed time in a confirmed window. Check the recipient, field and draft again. Hover discards the first approval without typing and checks the updated window after the new approval. Thanks to @bulucommits for #43.
+- This applies only to local typed drafts without submission and complete Accessibility scans. A changed field, new control, ordinary label change or further movement still stops the step.
+
 ## [0.9.23] - 2026-12-30
 
 - On Mac, Hover checks the confirmed window before scanning controls for a follow-up. If focus changed, bring the original window forward and return directly to Hover in the same chat. A draft still needs its own Safety review.

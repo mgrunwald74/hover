@@ -571,6 +571,63 @@ impl TypingChange {
     }
 }
 
+// This classification can only request another local review. It never
+// authorizes input. Limit it to complete AX scans and compare the full
+// identity again after accounting for just the permitted button changes.
+fn draft_refresh(before: &Frame, after: &Frame, action: &Action) -> Option<&'static str> {
+    let field = &action.target;
+    if !matches!(&action.gesture, Gesture::Type { submit: false, text } if !text.contains(['\n', '\r', '\t']))
+        || !matches!(field.role.as_str(), "AXTextField" | "AXTextArea")
+        || before.find(&field.id) != Some(field)
+        || after.find(&field.id) != Some(field)
+        || before.targets.len() != after.targets.len()
+        || before.document != after.document
+        || !complete_draft_view(before)
+        || !complete_draft_view(after)
+    {
+        return None;
+    }
+    let outside = |r: Rect| {
+        let f = field.rect;
+        r.x + r.w <= f.x || f.x + f.w <= r.x || r.y + r.h <= f.y || f.y + f.h <= r.y
+    };
+    let mut comparison = after.clone();
+    let mut reason = None;
+    for (old, new) in before.targets.iter().zip(&mut comparison.targets) {
+        if old == new {
+            continue;
+        }
+        if old.role != "AXButton" || old.editable || !outside(old.rect) || !outside(new.rect) {
+            return None;
+        }
+        if old.label != new.label {
+            let a = ELAPSED_LABEL.captures(&old.label)?;
+            let b = ELAPSED_LABEL.captures(&new.label)?;
+            if a[1] != b[1] || a[2] != b[2] {
+                return None;
+            }
+            new.label.clone_from(&old.label);
+            reason = Some("A timer changed. Recheck the recipient and field.");
+        }
+        if old.rect != new.rect {
+            new.rect = old.rect;
+            reason = Some("Button layout changed. Recheck the recipient and field.");
+        }
+    }
+    if comparison.identity() != before.identity() {
+        return None;
+    }
+    reason
+}
+
+fn complete_draft_view(f: &Frame) -> bool {
+    f.source == "Accessibility"
+        && !f.restricted
+        && !f.controls_capped
+        && !f.browser_alert
+        && !f.targets.iter().any(|t| t.protected)
+}
+
 fn targets_window(gesture: &Gesture) -> bool {
     match gesture {
         Gesture::Scroll { .. } => true,
@@ -1587,28 +1644,29 @@ impl Run<'_> {
             _ => bail!("No clear action was identified. No input sent."),
         }
         engine.device.require_control()?;
+        let make_card = |id: &str, reason: &str| Review {
+            nonce: Uuid::new_v4().to_string(),
+            req_id: id.into(),
+            label: title.clone(),
+            context: short(
+                &c.k.redactor
+                    .display(&format!("{} · {}", f.window.app, action.target.context)),
+                360,
+            ),
+            reason: reason.into(),
+            details: format!(
+                "{}\n{}{} · {}",
+                action.description(),
+                if joined { "Line breaks removed.\n" } else { "" },
+                f.window.app,
+                action.target.context
+            ),
+            probability: pick.external,
+            rect,
+            expires: review_expiry(),
+        };
         let deadline = if let Verdict::Confirm(reason) = &verdict {
-            let card = Review {
-                nonce: Uuid::new_v4().to_string(),
-                req_id: self.id.clone(),
-                label: title.clone(),
-                context: short(
-                    &c.k.redactor
-                        .display(&format!("{} · {}", f.window.app, action.target.context)),
-                    360,
-                ),
-                reason: reason.clone(),
-                details: format!(
-                    "{}\n{}{} · {}",
-                    action.description(),
-                    if joined { "Line breaks removed.\n" } else { "" },
-                    f.window.app,
-                    action.target.context
-                ),
-                probability: pick.external,
-                rect,
-                expires: review_expiry(),
-            };
+            let card = make_card(&self.id, reason);
             self.log("review", &title, reason, Some(f), Some(pick), Some(rect))?;
             let waiting = Instant::now();
             let deadline = self.review(card).await?;
@@ -1630,7 +1688,11 @@ impl Run<'_> {
             && deadline.is_some()
             && matches!(action.gesture, Gesture::Type { .. })
             && action.target.role != "GrokComposer";
-        let latest = self
+        let may_refresh = reviewed_typing
+            && self.mode == Mode::Drive
+            && self.confirmed_window.is_some()
+            && matches!(&verdict, Verdict::Confirm(reason) if reason == guard::INSERT_TEXT);
+        let (latest, refresh) = self
             .before_input(&f.window, action, deadline, |latest| {
                 if matches!(action.gesture, Gesture::Type { .. }) && textedit_area(f).is_some() {
                     ensure!(
@@ -1700,13 +1762,78 @@ impl Run<'_> {
                     return Err(Moved(MOVED).into());
                 }
                 if !same && reviewed_typing {
+                    if may_refresh {
+                        if let Some(reason) = draft_refresh(f, latest, action) {
+                            return Ok(Some(reason));
+                        }
+                    }
                     return Err(TypingChange::between(f, latest, &action.target.id).into());
                 }
                 ensure!(same, "{MOVED}");
-                Ok(())
+                Ok(None)
             })
             .await?;
         f.clocks.safety += elapsed(start);
+        // The original approval is spent. A fresh nonce and a strict check
+        // against the unmodified new frame are required, at most once.
+        let latest = if let Some(reason) = refresh {
+            let chat = self.chat.context("Draft confirmation expired")?;
+            let pin = self.confirmed_window.clone();
+            let mode = self.mode;
+            let origin = self.origin;
+            let check = |view: &Frame| -> Result<()> {
+                let confirmed = chat.lock().unwrap().confirmed_window == pin;
+                ensure!(
+                    confirmed
+                        && engine.preferences() == *c.p
+                        && complete_draft_view(view)
+                        && view.document == f.document
+                        && guard::judge_with(view, s, pick, mode, origin, false, c.p.client_yolo)
+                            == verdict
+                        && Action::resolve(view, s, pick)? == *action,
+                    "Draft confirmation changed. No text sent."
+                );
+                engine.device.require_control()
+            };
+            check(&latest)?;
+            let Gesture::Type {
+                text,
+                submit: false,
+            } = &action.gesture
+            else {
+                bail!("Only an unsent draft can be reviewed again.");
+            };
+            let mut card = make_card(&self.id, reason);
+            card.label = "Review draft again".into();
+            card.details = format!(
+                "Type in {} · {}\n{text}\n{}",
+                action.target.label, latest.window.app, action.target.context
+            );
+            self.log("review", &card.label, reason, None, None, Some(rect))?;
+            let waiting = Instant::now();
+            let deadline = self.review(card).await?;
+            if let Some(t) = self.tick.as_mut() {
+                *t += waiting.elapsed();
+            }
+            let start = Instant::now();
+            let (verified, ()) = self
+                .before_input(&latest.window, action, Some(deadline), |next| {
+                    check(next)?;
+                    if next.identity() != latest.identity() {
+                        return Err(TypingChange::between(&latest, next, &action.target.id).into());
+                    }
+                    Ok(())
+                })
+                .await?;
+            f.clocks.safety += elapsed(start);
+            // Verify the result against the last reviewed layout, not the
+            // movement that caused the second review.
+            f.targets = latest.targets;
+            f.jpeg.clear();
+            verified
+        } else {
+            latest
+        };
         let (dev, lock, t, a) = (
             engine.device.clone(),
             engine.lock.clone(),

@@ -1292,8 +1292,9 @@ function displayReview(card) {
     context = $('#review-context')
   const picker = $('#window-picker')
   const picking = Array.isArray(card.windows) && card.windows.length > 0
-  // A double click on Scan locally must not approve the next card.
-  const enableAfter = picker.hidden ? 0 : performance.now() + 650
+  // A double click on a previous card must not approve the next one.
+  const recheck = card.label === 'Review draft again'
+  const enableAfter = recheck || !picker.hidden ? performance.now() + 650 : 0
   picker.replaceChildren()
   $('#window-choice').hidden = !picking
   picker.hidden = !picking

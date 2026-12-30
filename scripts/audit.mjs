@@ -2997,6 +2997,25 @@ const run = async (engine) => {
         await snap('confirm-accessibility')
         await page.keyboard.press('Escape')
         assert.deepEqual((await calls('review')).at(-1).data, { nonce: 'accessibility-window', allow: false })
+        const draftAgain = {
+          ...(await page.evaluate(() => lab.card)), nonce: 'fresh-draft',
+          label: 'Review draft again', context: 'Notes · Draft',
+          details: 'Type in Draft · Notes\nSample text\nDraft',
+          reason: 'Button layout changed. Recheck the recipient and field.',
+          probability: 0.1, expires: Date.now() + 45000,
+        }
+        await emit('review', draftAgain)
+        assert(await approve.isDisabled())
+        assert(await page.locator('[data-action=cancel]').evaluate(el => el === document.activeElement))
+        assert.equal(await page.innerText('#review-context'), draftAgain.details)
+        assert(await page.locator('#reason').evaluate(el => el.scrollHeight <= el.clientHeight + 1))
+        await page.waitForFunction(() => !document.querySelector('[data-action=approve]').disabled)
+        await snap('confirm-draft-again')
+        await action('approve')
+        assert.deepEqual((await calls('review')).at(-1).data, { nonce: 'fresh-draft', allow: true })
+        await emit('review', { ...draftAgain, nonce: 'cancel-draft' })
+        await page.keyboard.press('Escape')
+        assert.deepEqual((await calls('review')).at(-1).data, { nonce: 'cancel-draft', allow: false })
         checks.push(name + ' confirm trusted pointer and keyboard input, cancel and nonce')
       } else {
         await page.evaluate(() => lab.fire('focus_target', lab.step))

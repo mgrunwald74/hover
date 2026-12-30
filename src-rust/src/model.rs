@@ -164,6 +164,11 @@ pub struct Frame {
     #[serde(skip)]
     pub controls_capped: bool,
 }
+pub(crate) static ELAPSED_LABEL: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^(Updated |Refreshed )[0-9]{1,7}(s ago| seconds? ago)$").unwrap()
+    });
+
 impl Frame {
     pub fn index(&mut self) -> Result<()> {
         ensure!(
@@ -259,9 +264,6 @@ impl Frame {
             .unwrap_or(self.window.bounds)
     }
     fn frame_digest(&self, elapsed: bool) -> String {
-        static TIMER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-            regex::Regex::new(r"^(Updated |Refreshed )[0-9]{1,7}(s ago| seconds? ago)$").unwrap()
-        });
         fn feed_str(h: &mut Sha256, s: &str) {
             h.update((s.len() as u64).to_le_bytes());
             h.update(s.as_bytes());
@@ -294,7 +296,7 @@ impl Frame {
         }
         h.update((self.spans.len() as u64).to_le_bytes());
         for s in &self.spans {
-            if let Some(m) = elapsed.then(|| TIMER.captures(&s.text)).flatten() {
+            if let Some(m) = elapsed.then(|| ELAPSED_LABEL.captures(&s.text)).flatten() {
                 h.update([1]);
                 feed_str(&mut h, &m[1]);
                 feed_str(&mut h, &m[2]);

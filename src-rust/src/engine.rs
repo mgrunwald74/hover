@@ -1550,7 +1550,7 @@ struct PendingBrowser {
 
 // Local to the current conversation. A draft can change the title and bounds,
 // so keep only the native owner, window handle and redacted app name.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct ConfirmedWindow {
     pid: u32,
     id: u64,
@@ -3539,13 +3539,13 @@ impl Run<'_> {
     // a run while the OS is focusing or scanning. Wait for explicit Resume
     // and start those checks over, even if Resume arrived during the scan.
     // Dispatch stays outside this loop: never repeat a possibly sent action.
-    async fn before_input(
+    async fn before_input<T>(
         &mut self,
         window: &WindowInfo,
         action: &Action,
         approval_deadline: Option<Instant>,
-        verify: impl Fn(&Frame) -> Result<()>,
-    ) -> Result<Frame> {
+        verify: impl Fn(&Frame) -> Result<T>,
+    ) -> Result<(Frame, T)> {
         let check = async {
             let engine = self.engine;
             loop {
@@ -3558,14 +3558,14 @@ impl Run<'_> {
                     .agent_observation(visual, Some((window.pid, window.id)))
                     .await?;
                 ensure!(!guard::private_frame(&latest), "Protected window excluded");
-                verify(&latest)?;
+                let decision = verify(&latest)?;
                 let validation = platform::validate(&latest, action, &engine.lock, self.ticket);
                 if !engine.lock.live(self.ticket) || engine.lock.sequence() != sequence {
                     continue;
                 }
                 validation?;
                 self.check_drive_mode()?;
-                return Ok(latest);
+                return Ok((latest, decision));
             }
         };
         if let Some(deadline) = approval_deadline {
@@ -4627,7 +4627,7 @@ impl Run<'_> {
                         Ok(())
                     })
                     .await;
-                let latest = match ready {
+                let (latest, ()) = match ready {
                     Err(error) if relooks < 3 && error.is::<Moved>() => {
                         relooks += 1;
                         tries -= 1;
