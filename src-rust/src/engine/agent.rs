@@ -589,7 +589,7 @@ impl Run<'_> {
         expected: Option<(u32, u64)>,
     ) -> Result<Frame> {
         self.ready().await?;
-        let frame = self.engine.observe(pixels).await?;
+        let frame = self.observe_action(pixels).await?;
         if let Some((pid, id)) = expected {
             ensure!(
                 frame.window.pid == pid && (id == 0 || frame.window.id == id),

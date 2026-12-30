@@ -2,6 +2,10 @@ use crate::{guard::Interlock, model::*};
 use anyhow::{ensure, Result};
 use std::sync::Arc;
 
+pub(crate) const WINDOW_CHANGED: &str = "The window confirmed with Read screen is no longer in front. Bring that exact window forward, then return directly to Hover in the same chat.";
+pub(crate) const CAPTURE_UNAVAILABLE: &str =
+    "Screen capture unavailable. Check Screen Recording permission.";
+
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
@@ -453,6 +457,14 @@ pub trait DesktopDriver: Send + Sync + 'static {
     }
     fn permissions_page(&self, kind: &str) -> Result<()>;
     fn observe(&self, pixels: bool) -> Result<Frame>;
+    /// Refuse a known mismatch before scanning. The caller must still verify
+    /// the returned frame, including on drivers without a foreground probe.
+    fn observe_confirmed(&self, pixels: bool, expected: (u32, u64)) -> Result<Frame> {
+        if let Some(front) = self.observe_front_window() {
+            ensure!(front == expected, "{WINDOW_CHANGED}");
+        }
+        self.observe(pixels)
+    }
     /// Never fall back to observe(false), which may capture pixels for local OCR.
     fn observe_accessibility(&self) -> Result<Frame> {
         anyhow::bail!("Read screen via Accessibility is available on Mac only.")

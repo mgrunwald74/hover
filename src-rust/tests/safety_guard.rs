@@ -19,6 +19,7 @@ struct FixtureDevice {
     frames: Mutex<VecDeque<Frame>>,
     last_frame: Mutex<Frame>,
     widget: Option<Frame>,
+    read_error: Option<&'static str>,
     dispatches: AtomicUsize,
     observations: AtomicUsize,
     picked: AtomicUsize,
@@ -33,6 +34,7 @@ impl FixtureDevice {
             observations: AtomicUsize::new(0),
             picked: AtomicUsize::new(0),
             widget: None,
+            read_error: None,
         }
     }
 
@@ -45,6 +47,7 @@ impl FixtureDevice {
             observations: AtomicUsize::new(0),
             picked: AtomicUsize::new(0),
             widget: None,
+            read_error: None,
         }
     }
 }
@@ -127,6 +130,9 @@ impl DesktopDriver for FixtureDevice {
     }
     fn observe(&self, pixels: bool) -> Result<Frame> {
         self.observations.fetch_add(1, SeqCst);
+        if let Some(error) = self.read_error {
+            anyhow::bail!("{error}");
+        }
         let mut frame = {
             let mut q = self.frames.lock().unwrap();
             if let Some(next) = q.pop_front() {
@@ -1446,5 +1452,104 @@ async fn picker_stops_before_scanning_after_settings_or_ambiguous_choice() {
         assert_eq!(dev.picked.load(SeqCst), 0);
         assert_eq!(dev.observations.load(SeqCst), 0);
         assert_eq!(brain.window_calls.load(SeqCst), 0);
+    }
+}
+
+async fn pick_orca(rt: &Runtime) {
+    let (result, ()) = tokio::join!(
+        rt.run("pick".into(), PICK_AX.into(), Origin::Local),
+        async {
+            let picker = next_picker(rt).await;
+            rt.choose_window(&picker.nonce, 1).unwrap();
+            let share = next_snapshot(rt).await;
+            assert!(share.details.contains("Orca"));
+            rt.respond(&share.nonce, true).unwrap();
+        }
+    );
+    result.unwrap();
+}
+
+#[tokio::test]
+async fn picked_draft_keeps_the_pin_across_a_focus_stop_and_requires_new_review() {
+    let dev = Arc::new(picker_fixture());
+    let brain = Arc::new(SpyBrain::with_moves(vec![AgentMove::Type {
+        goal: "Type in Draft".into(),
+        target: Some("el_001".into()),
+        text: "Sample text".into(),
+        submit: false,
+        reason: String::new(),
+    }]));
+    let (rt, _dir) = runtime_with(dev.clone(), brain.clone(), Mode::Drive);
+    pick_orca(&rt).await;
+    let draft = |id: &str| rt.run(id.into(), "Type a draft here".into(), Origin::Local);
+    for (id, other) in [
+        ("other-app", composer("ChatGPT", 44, 9)),
+        ("sibling", composer("Orca", 17, 7)),
+    ] {
+        *dev.last_frame.lock().unwrap() = other;
+        let stop = draft(id).await.unwrap_err().to_string();
+        assert!(stop.contains("Read screen"), "{stop}");
+        assert_eq!(dev.observations.load(SeqCst), 0, "read the wrong window");
+        assert_eq!(brain.move_calls.load(SeqCst), 0);
+        assert_eq!(dev.dispatches.load(SeqCst), 0);
+    }
+    *dev.last_frame.lock().unwrap() = dev.widget.clone().unwrap();
+    let (result, ()) = tokio::join!(draft("refocused"), async {
+        let review = action_card(&rt, "Orca").await;
+        assert!(review.details.contains("Sample text"));
+        assert_eq!(dev.dispatches.load(SeqCst), 0);
+        rt.respond(&review.nonce, true).unwrap();
+    });
+    assert_eq!(result.unwrap()["verified"], true);
+    assert_eq!(dev.dispatches.load(SeqCst), 1);
+    assert_eq!(dev.last_frame.lock().unwrap().field_values, ["Sample text"]);
+    assert_eq!(dev.picked.load(SeqCst), 1);
+    assert_eq!(brain.window_calls.load(SeqCst), 1);
+}
+
+#[tokio::test]
+async fn picked_draft_does_not_report_a_failed_read_as_a_focus_change() {
+    let dev = Arc::new(picker_fixture());
+    let brain = Arc::new(SpyBrain::default());
+    let (rt, _dir) = runtime_with(dev.clone(), brain.clone(), Mode::Drive);
+    pick_orca(&rt).await;
+    let mut unavailable = dev.widget.clone().unwrap();
+    unavailable.window.bounds = Rect::default();
+    *dev.last_frame.lock().unwrap() = unavailable;
+    let error = rt
+        .run("draft".into(), "Type a draft here".into(), Origin::Local)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(!error.contains("no longer in front"), "{error}");
+    assert_eq!(dev.dispatches.load(SeqCst), 0);
+    assert_eq!(brain.move_calls.load(SeqCst), 0);
+}
+
+#[tokio::test]
+async fn picked_draft_reports_capture_failure_without_leaking_driver_details() {
+    for (cause, message) in [
+        (
+            "Screen capture unavailable. Check Screen Recording permission.",
+            "local screen capture",
+        ),
+        ("Private driver details", "Couldn’t verify the window"),
+    ] {
+        let mut fixture = picker_fixture();
+        fixture.read_error = Some(cause);
+        let dev = Arc::new(fixture);
+        let brain = Arc::new(SpyBrain::default());
+        let (rt, _dir) = runtime_with(dev.clone(), brain.clone(), Mode::Drive);
+        pick_orca(&rt).await;
+        *dev.last_frame.lock().unwrap() = dev.widget.clone().unwrap();
+        let error = rt
+            .run("draft".into(), "Type a draft here".into(), Origin::Local)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(message), "{error}");
+        assert!(!error.contains(cause) && !error.contains("no longer in front"));
+        assert_eq!(dev.dispatches.load(SeqCst), 0);
+        assert_eq!(brain.move_calls.load(SeqCst), 0);
     }
 }

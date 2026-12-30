@@ -2,7 +2,7 @@ use crate::{
     decision,
     guard::{self, Interlock, Verdict},
     model::*,
-    platform::{self, DesktopDriver},
+    platform::{self, DesktopDriver, WINDOW_CHANGED},
     providers,
     research::Research,
     settings::{http, Keys, Prefs},
@@ -1556,8 +1556,6 @@ struct ConfirmedWindow {
     id: u64,
     app: String,
 }
-
-const WINDOW_CHANGED: &str = "The window confirmed with Read screen is no longer in front. Bring it forward, or use Read screen to confirm another window.";
 
 // Only redacted, bounded user-facing text from this chat reaches models.
 #[derive(Default)]
@@ -3422,6 +3420,16 @@ impl Run<'_> {
                 .and_then(|chat| chat.lock().unwrap().confirmed_window.clone());
         }
     }
+    async fn observe_action(&self, pixels: bool) -> Result<Frame> {
+        let Some(pin) = &self.confirmed_window else {
+            return self.engine.observe(pixels).await;
+        };
+        ensure!(pin.pid != 0 && pin.id != 0, "{WINDOW_CHANGED}");
+        let expected = (pin.pid, pin.id);
+        self.engine
+            .observe_with(move |dev| dev.observe_confirmed(pixels, expected))
+            .await
+    }
     fn check_instructions(&mut self, frame: &Frame, after_input: bool) -> Result<()> {
         if let Some(pin) = &self.confirmed_window {
             ensure!(
@@ -3730,7 +3738,7 @@ impl Run<'_> {
                 // On Windows the command bar itself has focus. Reading the
                 // window already skips Hover, so take the app from there.
                 if front.pid == 0 && engine.device.supports().platform == "windows" {
-                    let frame = engine.observe(false).await?;
+                    let frame = self.observe_action(false).await?;
                     front.pid = frame.window.pid;
                     front.app = frame.window.app;
                 }
@@ -3741,7 +3749,7 @@ impl Run<'_> {
                     _ => true,
                 };
                 if front.pid > 0 && browser_ok {
-                    let frame = engine.observe(false).await?;
+                    let frame = self.observe_action(false).await?;
                     ensure!(
                         frame.window.pid == front.pid
                             && (front.window == 0 || frame.window.id == u64::from(front.window))
@@ -4107,9 +4115,12 @@ impl Run<'_> {
             };
             let pixels = c.p.pixels || c.p.thumbnails;
             chosen_display = preferred.is_some();
-            let view = match engine.observe_on(pixels, preferred).await {
-                Err(_) if preferred.is_some() => engine.observe(pixels).await,
-                result => result,
+            let view = match preferred {
+                Some(id) => match engine.observe_on(pixels, Some(id)).await {
+                    Ok(frame) => Ok(frame),
+                    Err(_) => engine.observe(pixels).await,
+                },
+                None => self.observe_action(pixels).await,
             };
             match view {
                 // "What time is it in Tokyo?" does not need the screen, so a
@@ -4125,7 +4136,13 @@ impl Run<'_> {
                 }
                 Ok(frame) => Some(self.check_agent_frame(frame)?),
                 Err(err) if self.confirmed_window.is_some() => {
-                    return Err(err.context(WINDOW_CHANGED))
+                    // An unavailable capture is not evidence of a focus change.
+                    // Keep driver details out of Activity and the conversation.
+                    match err.to_string().as_str() {
+                        WINDOW_CHANGED => bail!("{WINDOW_CHANGED}"),
+                        platform::CAPTURE_UNAVAILABLE => bail!("Hover needed local screen capture to check controls for this step. It was unavailable. Accessibility-only mode covers one read."),
+                        _ => bail!("Couldn’t verify the window confirmed with Read screen. Check that it is visible and ready, then try again."),
+                    }
                 }
                 Err(_) => None,
             }
@@ -4385,7 +4402,7 @@ impl Run<'_> {
                 self.ready().await?;
                 let mut f = match cached.take() {
                     Some(f) => f,
-                    None => engine.observe(c.p.pixels || c.p.thumbnails).await?,
+                    None => self.observe_action(c.p.pixels || c.p.thumbnails).await?,
                 };
                 self.tick = Some(Instant::now());
                 let original = f.identity();

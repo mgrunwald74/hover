@@ -226,6 +226,8 @@ Bring a disposable document to the front. Type **Read screen** in Hover. Check t
 
 **Keep working in that window.** After you approve a read, bring that window to the front and keep it there for typed actions like **Type a draft here**, **Scroll down** or **Click Send**. If another window takes its place, even in the same app, Hover stops before sharing that other view with the model or sending input to it. To change targets, bring the new window forward and approve the same read command again. Cancelling keeps the previous target. A read never approves a click or keystroke.
 
+**Draft after picking a Mac window.** Keep Safety on. Click the draft field in the exact window you approved, check the conversation and recipient, then go straight back to Hover’s floating bar in the same chat. The confirmation identifies a window only. A tab or conversation can change inside it. Try **Type “Sample text” here without pressing Enter or sending**. Check the app, field and text on the action card. Cancel if anything is wrong or the action would submit. If focus changes, bring the original window forward and check the field again. If you reopened the window, pick and approve it again. A follow-up may need local screen capture for OCR even with model images off. [Test details `V50`](docs/VERIFICATION.md#records)
+
 This check tracks the window in memory for the current chat. Tabs, documents and recipients inside it can change, so check them before sending. Changing chats, restarting Hover or changing connection settings can clear the target. Voice, connected tools, explicit app launches and dedicated browser commands use their own targeting rules. [Test details `V46`](docs/VERIFICATION.md#records)
 
 ### Ask Claude or compare two answers

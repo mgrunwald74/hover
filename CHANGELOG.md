@@ -2,6 +2,11 @@
 
 All notable changes to Hover are documented here.
 
+## [0.9.23] - 2026-12-30
+
+- On Mac, Hover checks the confirmed window before scanning controls for a follow-up. If focus changed, bring the original window forward and return directly to Hover in the same chat. A draft still needs its own Safety review.
+- Hover now distinguishes an unavailable screen capture or failed read from a change of focus when starting a follow-up. Thanks to @bulucommits for the report on #42.
+
 ## [0.9.22] - 2026-12-30
 
 - On Mac, type **Pick window via Accessibility** to choose a window before Hover reads its text. **Scan locally** leaves focus alone and uses no images or OCR. A separate card asks before sharing with the model. Thanks to @bulucommits for the follow-up on #42.

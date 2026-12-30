@@ -171,7 +171,7 @@ impl Pixels {
         match self.error.as_str() {
             "" => Ok(self),
             "permission" => {
-                bail!("Screen capture unavailable. Check Screen Recording permission.")
+                bail!("{CAPTURE_UNAVAILABLE}")
             }
             "window" => bail!(
                 "Couldn’t find that window to take its picture. It may have closed. Try again."
@@ -182,17 +182,30 @@ impl Pixels {
 }
 #[derive(Clone, Copy)]
 enum Scan<'a> {
-    Standard { pixels: bool },
+    Standard {
+        pixels: bool,
+        confirmed: Option<(u32, u64)>,
+    },
     AccessibilityOnly,
     Picked(&'a WindowInfo),
 }
 
 impl Scan<'_> {
+    fn check_front(self, window: &WindowInfo) -> Result<()> {
+        if let Self::Standard {
+            confirmed: Some(expected),
+            ..
+        } = self
+        {
+            ensure!((window.pid, window.id) == expected, "{WINDOW_CHANGED}");
+        }
+        Ok(())
+    }
     fn text_only(self) -> bool {
         !matches!(self, Self::Standard { .. })
     }
     fn images(self) -> bool {
-        matches!(self, Self::Standard { pixels: true })
+        matches!(self, Self::Standard { pixels: true, .. })
     }
     fn ocr(self, frame: &Frame) -> bool {
         !self.text_only() && needs_ocr(frame) && (self.images() || frame.x_page.text.is_empty())
@@ -368,6 +381,9 @@ impl Native {
             (_, None) => top(),
         };
         let win = selected()?;
+        // Check the same WindowServer record used below, including on every
+        // rescan, before walking its controls or requesting window pixels.
+        scan.check_front(&win)?;
         ensure!(
             retry.is_none_or(|expected| *expected == win || title_change_only(expected, &win)),
             "Front window changed during capture"
@@ -660,9 +676,16 @@ fn accessibility_only_never_requests_an_image_or_local_ocr() {
         text: "Visible text".into(),
         rect: frame.window.bounds,
     });
-    let text = Scan::Standard { pixels: false };
+    let text = Scan::Standard {
+        pixels: false,
+        confirmed: None,
+    };
     assert!(!text.images() && text.ocr(&frame));
-    assert!(Scan::Standard { pixels: true }.images());
+    assert!(Scan::Standard {
+        pixels: true,
+        confirmed: None
+    }
+    .images());
     assert!(!Scan::AccessibilityOnly.images());
     for source in ["Accessibility", "Accessibility (partial)"] {
         frame.source = source.into();
@@ -670,6 +693,29 @@ fn accessibility_only_never_requests_an_image_or_local_ocr() {
     }
     frame.restricted = true;
     assert!(!text.ocr(&frame));
+}
+
+#[test]
+fn confirmed_action_checks_owner_and_window_before_scanning() {
+    let mut win = WindowInfo {
+        pid: 17,
+        id: 6,
+        ..Default::default()
+    };
+    for pixels in [false, true] {
+        let scan = Scan::Standard {
+            pixels,
+            confirmed: Some((17, 6)),
+        };
+        assert!(scan.check_front(&win).is_ok());
+        assert_eq!(scan.images(), pixels);
+        win.id = 7;
+        assert!(scan.check_front(&win).is_err());
+        win.id = 6;
+        win.pid = 44;
+        assert!(scan.check_front(&win).is_err());
+        win.pid = 17;
+    }
 }
 
 #[test]
@@ -933,7 +979,22 @@ impl DesktopDriver for Native {
         bail!("{}", self.permissions().control_issue())
     }
     fn observe(&self, pixels: bool) -> Result<Frame> {
-        self.read_window(Scan::Standard { pixels }, None)
+        self.read_window(
+            Scan::Standard {
+                pixels,
+                confirmed: None,
+            },
+            None,
+        )
+    }
+    fn observe_confirmed(&self, pixels: bool, expected: (u32, u64)) -> Result<Frame> {
+        self.read_window(
+            Scan::Standard {
+                pixels,
+                confirmed: Some(expected),
+            },
+            None,
+        )
     }
     fn observe_accessibility(&self) -> Result<Frame> {
         self.read_window(Scan::AccessibilityOnly, None)
@@ -949,7 +1010,13 @@ impl DesktopDriver for Native {
         self.read_window(Scan::Picked(window), None)
     }
     fn observe_display(&self, display: u32, pixels: bool) -> Result<Frame> {
-        self.read_window(Scan::Standard { pixels }, Some(display))
+        self.read_window(
+            Scan::Standard {
+                pixels,
+                confirmed: None,
+            },
+            Some(display),
+        )
     }
     fn textedit_stopped(&self) -> bool {
         unsafe { rd_textedit_stopped() }
