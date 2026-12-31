@@ -127,6 +127,14 @@ pub struct XPage {
     pub post_engagement: Vec<String>,
     pub draft: bool,
 }
+/// Local evidence from a native Save sheet. Not accepted from a serialized frame.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SaveSheet {
+    pub parent: u64,
+    pub name: Rect,
+    pub button: Rect,
+    pub desktop: bool,
+}
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Frame {
@@ -151,6 +159,14 @@ pub struct Frame {
     /// Local AX evidence only. A missing value cannot establish an empty document.
     #[serde(skip)]
     pub blank_textedit: bool,
+    #[serde(skip)]
+    pub save_sheet: Option<SaveSheet>,
+    #[serde(skip)]
+    pub save_name_digest: Option<String>,
+    #[serde(skip)]
+    pub desktop_name_digest: String,
+    #[serde(skip)]
+    pub textedit_body_digest: Option<String>,
     #[serde(skip)]
     pub visual_digest: String,
     /// Set by the runtime only on an observed, same-window transition.
@@ -312,6 +328,16 @@ impl Frame {
         if self.blank_textedit {
             h.update(b"blank-textedit");
         }
+        if let Some(sheet) = self.save_sheet {
+            feed_str(&mut h, &signature(sheet));
+            feed_str(&mut h, self.save_name_digest.as_deref().unwrap_or_default());
+        }
+        if !self.desktop_name_digest.is_empty() {
+            feed_str(&mut h, &self.desktop_name_digest);
+        }
+        if let Some(digest) = &self.textedit_body_digest {
+            feed_str(&mut h, digest);
+        }
         feed_str(&mut h, &self.field_digest);
         feed_str(&mut h, &self.x_page.url);
         format!("{:x}", h.finalize())
@@ -419,6 +445,8 @@ pub enum ClickBinding {
 pub struct Step {
     #[serde(skip)]
     pub click: Option<ClickBinding>,
+    #[serde(skip)]
+    pub local_textedit: bool,
     #[serde(skip)]
     pub scroll_lines: Option<i32>,
     pub goal: String,
@@ -604,7 +632,8 @@ impl Step {
                         | "down"
                         | "left"
                         | "right"
-                ),
+                ) || (self.local_textedit
+                    && matches!(k.as_str(), "new_document" | "desktop_folder")),
                 "Unsupported shortcut"
             );
         }
@@ -811,6 +840,16 @@ impl Action {
                 ensure!(!target.protected, "Protected control");
                 if let Some(t) = &s.text {
                     ensure!(target.editable, "Target is not editable");
+                    if s.local_textedit
+                        && f.save_sheet.is_some_and(|panel| panel.name == target.rect)
+                    {
+                        ensure!(
+                            !s.submit && target.role == "AXTextField",
+                            "Invalid Save As field"
+                        );
+                        target.role = "AXSaveName".into();
+                        target.label = "Save As".into();
+                    }
                     Gesture::Type {
                         text: t.clone(),
                         submit: s.submit,

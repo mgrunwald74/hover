@@ -195,6 +195,12 @@ To try typing on Mac, bring an empty plain text document in TextEdit to the fron
 
 If TextEdit is closed or showing its Open Panel, you can type `Open TextEdit and type "hello from Hover" inside a new TextEdit document.` Hover waits for the launched window, handles the **New Document** button on the Open Panel, accepts ordinary prose words and punctuation in short typing requests and checks for a blank **Untitled** document before typing. If TextEdit uses a different language or already has a saved file open, create a blank document with **Command+N** and use the typing step above. Hover won’t choose a file for you.
 
+**Save a new note on Mac.** With English TextEdit, type this directly in Hover using a filename you haven’t used before.
+
+`Create a new TextEdit document, type 'This is a test', save to Desktop as 'Test note'.`
+
+Use up to 120 characters of simple text and a name of up to 80 letters, numbers, spaces, hyphens or underscores. Start both with a letter or number. Leave out the extension. TextEdit uses its current format, usually RTF or plain text. In Safety mode, check the folder and name before approving Save. Hover checks the original document’s Desktop location and text twice. If a conflict appears or Hover stops, check TextEdit and the file before trying again. Hover won’t press Replace. [Test details `V53`](docs/VERIFICATION.md#records)
+
 [Hover 0.9.1](CHANGELOG.md#091---2026-12-22) fixes a false “A different app is covering this control” warning on macOS 27 when Notification Center is transparent. If a banner covers the field, wait for it to clear before trying again.
 
 ### Confirm the window before sharing

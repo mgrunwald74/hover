@@ -366,6 +366,7 @@ struct Run<'a> {
     confirmed_window: Option<ConfirmedWindow>,
     /// Windows that existed just before the last input.
     known_windows: Vec<u64>,
+    textedit_save: bool,
 }
 impl Drop for Run<'_> {
     fn drop(&mut self) {
@@ -2824,6 +2825,7 @@ impl Runtime {
                 && selected_workflow.is_none(),
             confirmed_window: None,
             known_windows: Vec::new(),
+            textedit_save: false,
         };
         let ctx = Session {
             http: &self.http,
@@ -3434,6 +3436,13 @@ impl Run<'_> {
         }
     }
     async fn observe_action(&self, pixels: bool) -> Result<Frame> {
+        if self.textedit_save {
+            ensure!(self.confirmed_window.is_none(), "{WINDOW_CHANGED}");
+            return self
+                .engine
+                .observe_with(|dev| dev.observe_accessibility())
+                .await;
+        }
         let Some(pin) = &self.confirmed_window else {
             return self.engine.observe(pixels).await;
         };
@@ -3661,13 +3670,16 @@ impl Run<'_> {
         }
         if cfg!(target_os = "macos")
             && engine.device.supports().platform == "macos"
-            && agent::new_textedit(goal).is_some()
+            && (agent::new_textedit(goal).is_some() || agent::save_request(goal).is_some())
         {
             ensure!(
                 self.mode != Mode::Background && c.p.screen,
                 "Use a desktop mode with active window access for TextEdit."
             );
             engine.event("desktop", json!({"req_id":self.id,"mode":self.mode}));
+            if let Some((text, name)) = agent::save_request(goal) {
+                return self.save_textedit(c, text, name).await;
+            }
             return self.agent_loop(c, goal, None).await;
         }
         if let Some((save, text)) = memory_command(goal) {

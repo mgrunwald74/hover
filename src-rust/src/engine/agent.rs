@@ -1,9 +1,11 @@
 use super::*;
+mod textedit;
 use crate::{
     navigation::{self, Navigation},
     providers::AgentMove,
 };
 use std::collections::{HashMap, HashSet};
+pub(super) use textedit::save_request;
 
 #[derive(Default)]
 pub(super) struct ActionChecks {
@@ -795,6 +797,10 @@ impl Run<'_> {
                     field_values: f.field_values.clone(),
                     field_digest: f.field_digest.clone(),
                     blank_textedit: f.blank_textedit,
+                    save_sheet: f.save_sheet,
+                    save_name_digest: f.save_name_digest.clone(),
+                    desktop_name_digest: f.desktop_name_digest.clone(),
+                    textedit_body_digest: f.textedit_body_digest.clone(),
                     visual_digest: f.visual_digest.clone(),
                     restricted: f.restricted,
                     previous_click_removed: f.previous_click_removed,
@@ -1656,7 +1662,11 @@ impl Run<'_> {
             reason: reason.into(),
             details: format!(
                 "{}\n{}{} · {}",
-                action.description(),
+                if s.local_textedit && s.text.is_none() {
+                    c.k.redactor.display(&s.goal)
+                } else {
+                    action.description()
+                },
                 if joined { "Line breaks removed.\n" } else { "" },
                 f.window.app,
                 action.target.context
@@ -1700,7 +1710,16 @@ impl Run<'_> {
                         "I could no longer verify the TextEdit document. No text sent."
                     );
                 }
-                let same = if action.target.role == "GrokComposer" {
+                let same = if s.local_textedit {
+                    ensure!(
+                        engine.preferences() == *c.p
+                            && complete_draft_view(latest)
+                            && latest.identity() == f.identity()
+                            && Action::resolve(latest, s, pick)? == *action,
+                        "TextEdit changed before input. Check the document and Save dialog."
+                    );
+                    true
+                } else if action.target.role == "GrokComposer" {
                     // Feeds and counters can refresh independently of this form. The native
                     // write additionally verifies focus, origin and exact value before Enter.
                     f.window == latest.window

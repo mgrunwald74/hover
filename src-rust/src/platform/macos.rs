@@ -32,6 +32,7 @@ extern "C" {
     fn rd_select_browser_tab_for_close(pid: i32, wid: u32, tab: u64) -> bool;
     fn rd_verify_selected_browser_tab(pid: i32, wid: u32, tab: u64) -> bool;
     fn rd_textedit_stopped() -> bool;
+    fn rd_save_name(pid: i32, wid: u32, x: f64, y: f64, name: *const c_char) -> bool;
     fn rd_top() -> *mut c_char;
     fn rd_top_on(display: u32) -> *mut c_char;
     fn rd_displays(list_windows: bool) -> *mut c_char;
@@ -114,6 +115,12 @@ extern "C" fn physical(escape: bool) {
         lock.event(escape)
     }
 }
+#[derive(serde::Deserialize)]
+struct Panel {
+    #[serde(flatten)]
+    sheet: SaveSheet,
+    filename: String,
+}
 #[derive(serde::Deserialize, Default)]
 #[serde(default)]
 struct Tree {
@@ -123,6 +130,9 @@ struct Tree {
     x_page: XPage,
     values: Vec<String>,
     blank_textedit: bool,
+    save_sheet: Option<Panel>,
+    desktop_name: String,
+    textedit_body: Option<String>,
     targets: Vec<Target>,
     spans: Vec<Span>,
     secure: bool,
@@ -144,6 +154,16 @@ impl Tree {
             partial: true,
             ..Default::default()
         })
+    }
+    fn bind_save(&self, frame: &mut Frame) {
+        frame.save_sheet = self.save_sheet.as_ref().map(|s| s.sheet);
+        frame.save_name_digest = self.save_sheet.as_ref().map(|s| signature(&s.filename));
+        frame.textedit_body_digest = self.textedit_body.as_ref().map(signature);
+        frame.desktop_name_digest = if self.desktop_name.is_empty() {
+            String::new()
+        } else {
+            signature(&self.desktop_name)
+        };
     }
     const CAPPED: &'static str = " (partial) (many controls)";
     /// "(partial)" keeps target selection conservative. The second mark tells a page
@@ -437,6 +457,7 @@ impl Native {
             frame.jpeg.clear();
         }
         let mut mark = ax.mark();
+        ax.bind_save(&mut frame);
         frame.document = ax.document;
         frame.x_page = ax.x_page;
         frame.targets = ax.targets;
@@ -480,6 +501,7 @@ impl Native {
                 || !retry.values.is_empty()
             {
                 mark = retry.mark();
+                retry.bind_save(&mut frame);
                 frame.document = retry.document;
                 frame.x_page = retry.x_page;
                 frame.targets = retry.targets;
@@ -510,10 +532,7 @@ impl Native {
         if scan.text_only() {
             // Do not copy nearby (possibly off-window) labels into controls.
             // The read path checks the full scan before selecting visible text.
-            ensure!(
-                !ax.unread,
-                "Accessibility could not read this window. Nothing shared."
-            );
+            ensure!(!ax.unread, "{AX_UNREAD}");
         } else {
             grid(&mut frame);
             annotate(&mut frame);
@@ -1628,6 +1647,8 @@ impl DesktopDriver for Native {
                     "paste" => (9, 1),
                     "undo" => (6, 1),
                     "save" => (1, 1),
+                    "new_document" if win.app == "TextEdit" => (45, 1),
+                    "desktop_folder" if win.app == "TextEdit" => (2, 1 | 8),
                     "address_bar" => (37, 1),
                     "new_tab" => (17, 1),
                     "close_tab" => (13, 1),
@@ -1656,6 +1677,18 @@ impl DesktopDriver for Native {
                 );
             }
             Gesture::Type { text, submit } => {
+                if action.target.role == "AXSaveName" {
+                    let name = CString::new(text.as_str())?;
+                    check()?;
+                    ensure!(
+                        !submit
+                            && unsafe {
+                                rd_save_name(win.pid as i32, win.id as u32, x, y, name.as_ptr())
+                            },
+                        "Could not set the filename. Check the Save dialog."
+                    );
+                    return Ok(());
+                }
                 unsafe { rd_mark_focus(win.pid as i32) };
                 click(1)?;
                 if action.target.role == "GrokComposer" {

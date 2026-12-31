@@ -2,6 +2,10 @@
 
 All notable changes to Hover are documented here.
 
+## [0.9.26] - 2026-12-31
+
+- Fixed the Mac TextEdit request in [#44](https://github.com/promptadvisers/hover/issues/44). Type the new document, text and Desktop filename together as shown in the README. Hover uses Command+Shift+D in either Save layout and checks the filename before clicking Save once. It verifies the location and text when focus returns to the original document. Thanks to @dlo410 for the reproduction.
+
 ## [0.9.25] - 2026-12-31
 
 - On Mac, both Accessibility read commands now show whether Hover found text beyond the title and controls, plus counts of controls and editable fields. Check these before approving a share.

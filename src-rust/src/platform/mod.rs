@@ -2,6 +2,7 @@ use crate::{guard::Interlock, model::*};
 use anyhow::{ensure, Result};
 use std::sync::Arc;
 
+pub(crate) const AX_UNREAD: &str = "Accessibility could not read this window. Nothing shared.";
 pub(crate) const WINDOW_CHANGED: &str = "The window confirmed with Read screen is no longer in front. Bring that exact window forward, then return directly to Hover in the same chat.";
 pub(crate) const CAPTURE_UNAVAILABLE: &str =
     "Screen capture unavailable. Check Screen Recording permission.";

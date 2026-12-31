@@ -566,6 +566,9 @@ fn assess(
     if f.restricted || private_frame(f) {
         return Block("Private window".into());
     }
+    if s.local_textedit && (origin != Origin::Local || f.window.app != "TextEdit") {
+        return Block("Only a local TextEdit request can use this step".into());
+    }
     if p.valid(f).is_err() || s.valid().is_err() {
         return Block("Invalid proposal".into());
     }
@@ -616,6 +619,9 @@ fn assess(
     // protected targets and ambiguity checks above still run for every step.
     if mode.bypasses_review(origin) {
         return Allow;
+    }
+    if s.local_textedit && f.save_sheet.is_some() && matches!(action.gesture, Gesture::Click) {
+        return Confirm("Check the filename and folder before saving".into());
     }
     if stand_in {
         return Confirm("Decision 2 did not answer. Your main model chose this target".into());

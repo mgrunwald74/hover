@@ -1612,6 +1612,67 @@ static id pickedWindow(AXUIElementRef app, CGRect bounds) {
     return selected;
 }
 
+// Only an attached native Save sheet has a return destination. Resolve its
+// actual AX parent to a unique, visible WindowServer ID, never by z-order.
+static uint32_t saveParent(id sheet, pid_t pid, NSArray *windows) {
+    AXUIElementRef el = (__bridge AXUIElementRef)sheet;
+    if (!sheet || ![attribute(el, @"AXRole") isEqual:@"AXSheet"] ||
+        ![attribute(el, @"AXIdentifier") isEqual:@"save-panel"]) return 0;
+    id parent = attribute(el, @"AXParent");
+    AXUIElementRef owner = (__bridge AXUIElementRef)parent;
+    if (!parent || ![attribute(owner, @"AXSubrole") isEqual:@"AXStandardWindow"]) return 0;
+    CGRect bounds = axBounds(owner);
+    uint32_t result = 0;
+    for (NSDictionary *entry in windows) {
+        if ([entry[(id)kCGWindowOwnerPID] intValue] != pid || !windowInfo(entry) ||
+            !nearlySameFrame(windowRect(entry), bounds)) continue;
+        if (result) return 0;
+        result = [entry[(id)kCGWindowNumber] unsignedIntValue];
+    }
+    return result;
+}
+static BOOL textEditOwner(pid_t pid) {
+    NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+    return [app.bundleIdentifier isEqual:@"com.apple.TextEdit"] &&
+           [app.bundleURL.path isEqual:@"/System/Applications/TextEdit.app"];
+}
+// Use the panel's own folder selector even when its sidebar is expanded.
+// Do not infer the destination from a filename or sidebar label.
+static NSDictionary *saveControls(id sheet) {
+    NSMutableDictionary *found = [NSMutableDictionary new];
+    for (id group in attribute((__bridge AXUIElementRef)sheet, @"AXChildren")) {
+        AXUIElementRef split = (__bridge AXUIElementRef)group;
+        if (![attribute(split, @"AXRole") isEqual:@"AXSplitGroup"]) continue;
+        for (id child in attribute(split, @"AXChildren")) {
+            AXUIElementRef el = (__bridge AXUIElementRef)child;
+            NSString *key = attribute(el, @"AXIdentifier");
+            if (!key || ![@[@"where popup", @"saveAsNameTextField", @"OKButton"] containsObject:key]) continue;
+            if (found[key]) return nil;
+            found[key] = child;
+        }
+    }
+    return found;
+}
+static NSDictionary *saveInfo(id sheet, uint32_t parent) {
+    NSDictionary *controls = saveControls(sheet);
+    if (controls.count != 3) return nil;
+    AXUIElementRef folder = (__bridge AXUIElementRef)controls[@"where popup"];
+    AXUIElementRef name = (__bridge AXUIElementRef)controls[@"saveAsNameTextField"];
+    AXUIElementRef save = (__bridge AXUIElementRef)controls[@"OKButton"];
+    if (![attribute(folder, @"AXRole") isEqual:@"AXPopUpButton"] ||
+        ![attribute(name, @"AXRole") isEqual:@"AXTextField"] ||
+        ![attribute(save, @"AXRole") isEqual:@"AXButton"] ||
+        ![attribute(name, @"AXEnabled") isEqual:@YES] ||
+        ![attribute(save, @"AXEnabled") isEqual:@YES] ||
+        [attribute(folder, @"AXChildren") count]) return nil;
+    NSString *filename = attribute(name, @"AXValue");
+    if (![filename isKindOfClass:NSString.class] || filename.length > 255) return nil;
+    NSString *where = attribute(folder, @"AXValue");
+    if (![where isKindOfClass:NSString.class] || !where.length) return nil;
+    return @{@"filename":filename, @"parent": @(parent), @"name": box(axBounds(name)), @"button": box(axBounds(save)),
+             @"desktop": @([where isEqual:@"Desktop"])};
+}
+
 char *rd_ax(int pid, double x, double y, double w, double h, const char *expectedPost, bool picked) {
     @autoreleasepool {
         if (!AXIsProcessTrusted())
@@ -1682,6 +1743,24 @@ char *rd_ax(int pid, double x, double y, double w, double h, const char *expecte
         }
         if (!win)
             return unanswered ? encoded(@{@"unread": @YES, @"partial": @YES}) : NULL;
+        NSDictionary *save = nil;
+        NSString *savedName = nil;
+        BOOL isTextEdit = !picked && !expectedPost && textEditOwner(pid);
+        NSString *body = nil;
+        if (isTextEdit) {
+            AXUIElementRef element = (__bridge AXUIElementRef)win;
+            if ([attribute(element, @"AXRole") isEqual:@"AXSheet"]) {
+                uint32_t parent = saveParent(win, pid, visibleWindows());
+                if (parent && nearlySameFrame(axBounds(element), bounds)) save = saveInfo(win, parent);
+            } else if ([attribute(element, @"AXSubrole") isEqual:@"AXStandardWindow"] &&
+                       ![attribute(element, @"AXEdited") isEqual:@YES] && nearlySameFrame(axBounds(element), bounds)) {
+                id documentURL = attribute(element, @"AXDocument");
+                NSURL *url = [documentURL isKindOfClass:NSString.class] ? [NSURL URLWithString:documentURL] : nil;
+                NSString *desktop = NSSearchPathForDirectoriesInDomains(NSDesktopDirectory, NSUserDomainMask, YES).firstObject;
+                if (url.isFileURL && [url.path.stringByDeletingLastPathComponent isEqual:desktop])
+                    savedName = url.lastPathComponent;
+            }
+        }
         static NSSet *controls, *fields, *skipChildren, *containerRoles;
         static dispatch_once_t setsOnce;
         dispatch_once(&setsOnce, ^{
@@ -1716,7 +1795,9 @@ char *rd_ax(int pid, double x, double y, double w, double h, const char *expecte
         BOOL dropped = NO;
         BOOL blankTextEdit = NO;
         CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
-        while (stack.count > 0 && ++count <= 4000 && CFAbsoluteTimeGetCurrent() - start < .7) {
+        // Expanded save panels may contain a remote sidebar and file list.
+        CFTimeInterval budget = save ? 1.5 : .7;
+        while (stack.count > 0 && ++count <= 4000 && CFAbsoluteTimeGetCurrent() - start < budget) {
             id obj = stack.lastObject;
             [stack removeLastObject];
             NSArray *v = readAttributes((__bridge AXUIElementRef)obj);
@@ -1736,12 +1817,13 @@ char *rd_ax(int pid, double x, double y, double w, double h, const char *expecte
             CGRect r = boundsOf(v[5], v[6]);
             BOOL visible = CGRectIntersectsRect(bounds, r);
             NSString *valText = validText(v[4]);
-            // Missing or whitespace-only values are not evidence of an empty document.
-            if (visible && [role isEqual:@"AXTextArea"] && [v[4] isKindOfClass:NSString.class] &&
-                [v[4] length] == 0 &&
-                [[NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier
-                    isEqual:@"com.apple.TextEdit"]) {
-                blankTextEdit = !browserAddress(attribute((__bridge AXUIElementRef)win, @"AXDocument")).length;
+            // TextEdit also exposes the font size as an editable combo box.
+            // Keep the exact document value separate from the aggregate digest.
+            if (visible && isTextEdit && [role isEqual:@"AXTextArea"] &&
+                [v[4] isKindOfClass:NSString.class] && [v[4] length] <= 120) {
+                body = v[4];
+                if (!body.length)
+                    blankTextEdit = !browserAddress(attribute((__bridge AXUIElementRef)win, @"AXDocument")).length;
             }
             // Values are inspected locally for secrets and never enter the model index.
             if (editable && visible && valText.length) {
@@ -1830,6 +1912,9 @@ char *rd_ax(int pid, double x, double y, double w, double h, const char *expecte
             @"spans" : spans,
             @"values" : values,
             @"blank_textedit" : @(blankTextEdit),
+            @"save_sheet" : save ?: NSNull.null,
+            @"desktop_name" : savedName ?: @"",
+            @"textedit_body" : body ?: NSNull.null,
             @"secure" : @(secure),
             @"changed" : @(changed),
             // Part of the window was never read.
@@ -2481,6 +2566,29 @@ int rd_key_ready(int pid, uint32_t wid) {
         return NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == pid ? 0 : 2;
     }
 }
+// A single AX write replaces the proposed name without clicking the field,
+// moving the insertion point or touching the clipboard. Never presses Return.
+bool rd_save_name(int pid, uint32_t wid, double x, double y, const char *name) {
+    @autoreleasepool {
+        if (!name || !atomic_load(&listening) || !textEditOwner(pid)) return false;
+        AXUIElementRef app = axApplication(pid, .12);
+        if (!app) return false;
+        id sheet = attribute(app, @"AXFocusedWindow");
+        CFRelease(app);
+        if (!saveParent(sheet, pid, visibleWindows())) return false;
+        id field = saveControls(sheet)[@"saveAsNameTextField"];
+        AXUIElementRef el = (__bridge AXUIElementRef)field;
+        if (!field || ![attribute(el, @"AXRole") isEqual:@"AXTextField"] ||
+            !CGRectContainsPoint(axBounds(el), CGPointMake(x, y))) return false;
+        NSDictionary *front = top();
+        NSString *value = [NSString stringWithUTF8String:name];
+        if (!value.length || [front[@"id"] unsignedIntValue] != wid || [front[@"pid"] intValue] != pid ||
+            NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier != pid ||
+            !atomic_load(&listening)) return false;
+        return AXUIElementSetAttributeValue(el, kAXValueAttribute, (__bridge CFStringRef)value) == kAXErrorSuccess;
+    }
+}
+
 // A single accessibility edit avoids racing WebKit or Chrome when a textarea
 // grows. Bind both the write and the readback to the focused Grok document.
 int rd_grok_prompt(int pid, const uint16_t *chars, int count, bool insert) {

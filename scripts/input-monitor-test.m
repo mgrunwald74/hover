@@ -228,6 +228,40 @@ static NSDictionary *listed(int number, int pid, CGRect r) {
              (id)kCGWindowAlpha: @1, (id)kCGWindowOwnerName: @"Browser",
              (id)kCGWindowBounds: CFBridgingRelease(CGRectCreateDictionaryRepresentation(r))};
 }
+static void checkSavePanel(void) {
+    pid_t pid = getpid() + 1;
+    CGPoint pos = CGPointMake(50, 100);
+    CGSize size = CGSizeMake(400, 300);
+    CGRect frame = {pos, size};
+    NSDictionary *doc = listed(1, pid, frame), *other = listed(2, pid + 1, frame);
+    NSDictionary *parent = @{
+        @"AXRole": @"AXWindow", @"AXSubrole": @"AXStandardWindow",
+        @"AXPosition": CFBridgingRelease(AXValueCreate(kAXValueCGPointType, &pos)),
+        @"AXSize": CFBridgingRelease(AXValueCreate(kAXValueCGSizeType, &size))
+    };
+    NSMutableDictionary *folder = [@{@"AXIdentifier": @"where popup", @"AXRole": @"AXPopUpButton",
+                                     @"AXValue": @"Downloads"} mutableCopy];
+    NSDictionary *name = @{@"AXIdentifier": @"saveAsNameTextField", @"AXRole": @"AXTextField",
+                           @"AXEnabled": @YES, @"AXValue": @"Desktop"};
+    NSDictionary *save = @{@"AXIdentifier": @"OKButton", @"AXRole": @"AXButton", @"AXEnabled": @YES};
+    NSMutableArray *controls = [@[folder, name, save] mutableCopy];
+    NSDictionary *group = @{@"AXRole": @"AXSplitGroup", @"AXChildren": controls};
+    NSMutableDictionary *sheet = [@{@"AXRole": @"AXSheet", @"AXParent": parent, @"AXIdentifier": @"save-panel",
+                                    @"AXChildren": @[group]} mutableCopy];
+    assert(saveParent(sheet, pid, (@[other, doc])) == 1);
+    assert(!saveParent(sheet, pid, @[other]));
+    assert(!saveParent(sheet, pid, (@[doc, listed(3, pid, frame)])));
+    assert([saveInfo(sheet, 1)[@"desktop"] isEqual:@NO]);
+    folder[@"AXValue"] = @"Desktop";
+    assert([saveInfo(sheet, 1)[@"desktop"] isEqual:@YES]);
+    folder[@"AXChildren"] = @[@{@"AXRole": @"AXMenu"}];
+    assert(!saveInfo(sheet, 1));
+    folder[@"AXChildren"] = @[];
+    [controls addObject:name];
+    assert(!saveInfo(sheet, 1));
+    sheet[@"AXIdentifier"] = @"open-panel";
+    assert(!saveParent(sheet, pid, @[doc]));
+}
 static void checkSuggestions(void) {
     pid_t pid = getpid() + 1;
     CGRect big = CGRectMake(0, 0, 1200, 800), small = CGRectMake(200, 80, 600, 300);
@@ -414,6 +448,7 @@ int main(void) {
         alarm(20);
         checkWindows();
         checkSuggestions();
+        checkSavePanel();
         checkEncoding();
         checkVisualDigest();
         checkTreeRequest();
