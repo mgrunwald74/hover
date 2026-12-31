@@ -75,3 +75,28 @@ impl Run<'_> {
         Ok(windows.swap_remove(index))
     }
 }
+
+// Describe the redacted snapshot before approval. Counts exclude field values.
+// Finishing an AX traversal cannot establish that the app exposed every view.
+pub(super) fn coverage(f: &Frame, summary: &Value) -> String {
+    let text = summary["other_text"].as_str().unwrap_or_default();
+    let status = if text.chars().count() >= Frame::SUMMARY_TEXT_LIMIT {
+        "Text at limit"
+    } else if text.trim().is_empty() || text.trim() == f.window.title.trim() {
+        "No extra text"
+    } else {
+        "Text found"
+    };
+    let controls = f.targets.len();
+    let fields = f
+        .targets
+        .iter()
+        .filter(|t| t.editable && !t.protected)
+        .count();
+    let suffix = |n| if n == 1 { "" } else { "s" };
+    format!(
+        "{status} · {controls} control{} · {fields} field{}",
+        suffix(controls),
+        suffix(fields)
+    )
+}

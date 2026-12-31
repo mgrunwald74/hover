@@ -215,12 +215,18 @@ Bring a disposable document to the front. Type **Read screen** in Hover. Check t
 2. Choose **Scan locally**. Hover reads only that window through Accessibility, without screenshots, OCR or a focus change. If the window disappears, moves or cannot be distinguished from another, Hover stops. Move matching windows apart and pick again.
 3. Check the app, title if available, and model on the separate **Accessibility text only** card. Choose **Approve once** to share the captured text or **Cancel** to keep it local. Safety checks apply in both Safety and YOLO. [Test details `V49`](docs/VERIFICATION.md#records)
 
+**Check what Hover found before sharing.** Both Accessibility commands show whether Hover found text beyond the title and control labels. The card also counts controls and editable fields. **No extra text** means Hover found no separate text beyond the title and controls. **Text at limit** means the window text reached the 3,400-character limit and some content may be missing. **Text found** cannot tell you whether the app exposed the whole conversation.
+
+For a draft test, choose **Cancel** if you see **No extra text** or **0 fields**. Bring the intended window forward, wait for it to load and pick it again. A field count can include a search box. If you choose to share a disposable test window, check for a known, harmless checkpoint in the response. Verify the conversation and composer yourself before typing. [Test details `V52`](docs/VERIFICATION.md#records)
+
 <details>
 <summary>See the window picker and the separate sharing card</summary>
 
 ![Hover shows a Notes window on Display 2 and offers to scan it locally.](docs/img/confirm-pick-window.png)
 
-![Hover asks to share Accessibility text only from a sample Notes window with Codex CLI.](docs/img/confirm-accessibility.png)
+![Hover found text, eight controls and one editable field before requesting approval to share with Codex CLI.](docs/img/confirm-accessibility.png)
+
+![A limited read found no extra text, one control and no editable fields. Cancel before sharing.](docs/img/confirm-limited.png)
 
 </details>
 

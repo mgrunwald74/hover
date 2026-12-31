@@ -2978,25 +2978,34 @@ const run = async (engine) => {
         await snap('confirm-pick-window')
         await action('approve')
         assert.deepEqual((await calls('review')).at(-1).data, { nonce: 'second-choice', allow: true, windowIndex: 1 })
-        await emit('review', {
+        const accessibility = {
           ...(await page.evaluate(() => lab.card)), nonce: 'accessibility-window',
           rect: { x: 0, y: 0, w: 0, h: 0 },
           label: 'Share this window?', context: 'Window snapshot',
-          details: 'Notes · Project checklist',
-          reason: 'Accessibility text only to Codex CLI. Cancel if this is the wrong window.',
+          details: 'Text found · 8 controls · 1 field\nNotes · Project checklist',
+          reason: 'Accessibility text only to Codex CLI. Cancel if content is missing.',
           probability: 1, expires: Date.now() + 45000,
-        })
+        }
+        await emit('review', accessibility)
         assert(await page.locator('[data-action=approve]').isDisabled())
         await page.waitForFunction(() => !document.querySelector('[data-action=approve]').disabled)
         assert(await page.locator('#window-picker').isHidden())
         assert.equal(await page.locator('#window-picker option').count(), 0)
         assert.equal(await page.innerText('#review-verb'), 'Approve once')
-        assert.equal(await page.innerText('#review-context'), 'Notes · Project checklist')
+        assert.equal(await page.innerText('#review-context'), accessibility.details)
         assert.equal(await page.innerText('#risk-score'), 'Screen read')
         assert.match(await page.innerText('#reason'), /Accessibility text only to Codex CLI/)
         await snap('confirm-accessibility')
         await page.keyboard.press('Escape')
         assert.deepEqual((await calls('review')).at(-1).data, { nonce: 'accessibility-window', allow: false })
+        const limited = { ...accessibility, nonce: 'limited', details: 'No extra text · 1 control · 0 fields\nNotes · Project checklist' }
+        await emit('review', limited)
+        assert.equal(await page.innerText('#review-context'), limited.details)
+        assert(await page.locator('#review-context').evaluate(el => el.scrollHeight <= el.clientHeight + 1))
+        assert(await page.locator('[data-action=cancel]').evaluate(el => el === document.activeElement))
+        await snap('confirm-limited')
+        await page.keyboard.press('Escape')
+        assert.deepEqual((await calls('review')).at(-1).data, { nonce: 'limited', allow: false })
         const draftAgain = {
           ...(await page.evaluate(() => lab.card)), nonce: 'fresh-draft',
           label: 'Review draft again', context: 'Notes · Draft',

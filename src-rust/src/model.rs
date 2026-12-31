@@ -316,6 +316,7 @@ impl Frame {
         feed_str(&mut h, &self.x_page.url);
         format!("{:x}", h.finalize())
     }
+    pub(crate) const SUMMARY_TEXT_LIMIT: usize = 3400;
     pub fn summary(&self) -> Value {
         let mut exact_labels = std::collections::HashSet::with_capacity(self.targets.len());
         let mut near_contexts: Vec<String> = Vec::with_capacity(self.targets.len());
@@ -343,7 +344,7 @@ impl Frame {
         // Keep the complete tree for local policy, and spend the model's text
         // allowance on distinct material not already represented by a control.
         let mut seen = std::collections::HashSet::new();
-        let mut text = String::with_capacity(3400);
+        let mut text = String::with_capacity(Self::SUMMARY_TEXT_LIMIT);
         let mut chars_written = 0usize;
         for span in &self.spans {
             let s = span.text.trim();
@@ -360,11 +361,11 @@ impl Frame {
             }
             text.push_str(s);
             chars_written += s.chars().count();
-            if chars_written >= 3400 {
+            if chars_written >= Self::SUMMARY_TEXT_LIMIT {
                 break;
             }
         }
-        json!({"app":self.window.app,"title":short(&self.window.title,150),"elements":elements,"other_text":short(&text,3400)})
+        json!({"app":self.window.app,"title":short(&self.window.title,150),"elements":elements,"other_text":short(&text,Self::SUMMARY_TEXT_LIMIT)})
     }
 }
 

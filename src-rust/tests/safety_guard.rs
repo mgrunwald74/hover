@@ -282,6 +282,7 @@ impl Brain for SpyBrain {
     ) -> Result<String> {
         assert!(pixels.is_none_or(str::is_empty));
         if prompt.contains(AX_READ) || prompt.contains("Picked checkpoint") {
+            assert!(prompt.contains("Accessibility can omit content"));
             assert!(prompt.contains("Visible checkpoint") && prompt.contains("Orca"));
             assert!(!prompt.contains("Outside example") && !prompt.contains("ChatGPT"));
         }
@@ -1181,7 +1182,10 @@ async fn accessibility_read_requires_local_review_without_the_normal_capture_pat
                 tokio::join!(rt.run(id.into(), request.into(), Origin::Local), async {
                     let card = next_snapshot(&rt).await;
                     assert!(card.reason.contains("Accessibility text only"), "{card:?}");
-                    assert!(card.details.contains("Orca"));
+                    assert_eq!(
+                        card.details,
+                        "Text found · 0 controls · 0 fields\nOrca · Sample draft"
+                    );
                     assert_eq!(brain.window_calls.load(SeqCst), 0);
                     if allow {
                         *dev.last_frame.lock().unwrap() = composer("ChatGPT", 44, 9);
@@ -1693,4 +1697,88 @@ async fn draft_refresh_never_carries_over_a_different_destination_or_submit() {
         assert_eq!(dev.dispatches.load(SeqCst), 0, "{case}");
         assert_eq!(brain.move_calls.load(SeqCst), 1);
     }
+}
+
+fn title_and_zoom(device: &FixtureDevice) -> Frame {
+    let mut f = device.widget.clone().unwrap();
+    f.spans = vec![
+        span(&f.window.title, 110., 100.),
+        span("Zoom", 120., 140.),
+        span("Outside example", 1400., 350.),
+    ];
+    f.targets = vec![btn("Zoom", 120., 140.)];
+    f
+}
+
+#[tokio::test]
+async fn picked_accessibility_reports_only_final_coverage_before_sharing() {
+    for loaded in [false, true] {
+        let device = picker_fixture();
+        let shell = title_and_zoom(&device);
+        if !loaded {
+            device.frames.lock().unwrap().push_back(shell);
+        }
+        let dev = Arc::new(device);
+        let brain = Arc::new(SpyBrain::default());
+        let (rt, _dir) = runtime_with(dev.clone(), brain.clone(), Mode::Drive);
+        let (reply, ()) = tokio::join!(
+            rt.run("pick".into(), PICK_AX.into(), Origin::Local),
+            async {
+                let pick = next_picker(&rt).await;
+                rt.choose_window(&pick.nonce, 1).unwrap();
+                let card = next_snapshot(&rt).await;
+                let coverage = if loaded {
+                    "Text found · 2 controls · 1 field"
+                } else {
+                    "No extra text · 1 control · 0 fields"
+                };
+                assert_eq!(card.details, format!("{coverage}\nOrca · Sample draft"));
+                assert!(!rt
+                    .card_payload()
+                    .unwrap()
+                    .to_string()
+                    .contains("Picked checkpoint"));
+                assert!(!card.details.contains("Zoom"));
+                assert_eq!(dev.picked.load(SeqCst), 1);
+                assert_eq!(brain.window_calls.load(SeqCst), 0);
+                rt.respond(&card.nonce, loaded).unwrap();
+            }
+        );
+        assert_eq!(reply.is_ok(), loaded);
+        assert_eq!(brain.window_calls.load(SeqCst), usize::from(loaded));
+        assert_eq!(dev.picked.load(SeqCst), 1);
+        assert_eq!(dev.observations.load(SeqCst), 0);
+        assert_eq!(dev.dispatches.load(SeqCst), 0);
+    }
+}
+
+#[tokio::test]
+async fn accessibility_coverage_warns_about_the_model_text_limit_without_showing_content() {
+    let mut frame = composer("Orca", 17, 6);
+    frame.spans = (0..5)
+        .map(|i| span(&format!("Checkpoint {i} {}", "x ".repeat(500)), 120., 160.))
+        .collect();
+    let dev = Arc::new(FixtureDevice::single(frame));
+    let brain = Arc::new(SpyBrain::default());
+    let (rt, _dir) = runtime_with(dev.clone(), brain.clone(), Mode::Yolo);
+    let (reply, ()) = tokio::join!(
+        rt.run("read".into(), AX_READ.into(), Origin::Local),
+        async {
+            let card = next_snapshot(&rt).await;
+            assert_eq!(
+                card.details,
+                "Text at limit · 2 controls · 1 field\nOrca · Sample draft"
+            );
+            assert!(!rt
+                .card_payload()
+                .unwrap()
+                .to_string()
+                .contains("Checkpoint"));
+            rt.respond(&card.nonce, false).unwrap();
+        }
+    );
+    assert!(reply.is_err());
+    assert_eq!(dev.observations.load(SeqCst), 0);
+    assert_eq!(dev.dispatches.load(SeqCst), 0);
+    assert_eq!(brain.window_calls.load(SeqCst), 0);
 }

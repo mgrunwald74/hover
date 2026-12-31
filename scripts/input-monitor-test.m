@@ -45,6 +45,12 @@ static AXError fixtureAttributes(AXUIElementRef el, CFArrayRef keys, AXCopyMulti
         [(NSMutableDictionary *)attrs removeObjectForKey:@"error"];
         return kAXErrorCannotComplete;
     }
+    // This page has a window frame and buttons before its content appears.
+    if ([attrs[@"loading"] intValue] > 0) {
+        int remaining = [attrs[@"loading"] intValue];
+        ((NSMutableDictionary *)attrs)[@"loading"] = @(remaining - 1);
+        attrs = @{@"AXRole": @"AXWebArea", @"AXChildren": @[]};
+    }
     NSMutableArray *found = [NSMutableArray array];
     for (NSString *key in (__bridge NSArray *)keys) {
         AXError missing = [attrs[@"silent"] isEqual:key] ? kAXErrorCannotComplete : kAXErrorNoValue;
@@ -287,7 +293,7 @@ static void checkTreeRequest(void) {
     assert(!webTreeReady(app)); // A toolbar alone is not the page.
     setResult = kAXErrorCannotComplete;
     prepareTree(app, pid);
-    assert(!pidEnhanced(pid) && sets == 2); // A missed request is made again.
+    assert(!pidEnhanced(pid, NULL) && sets == 2); // A missed request is made again.
     setResult = kAXErrorSuccess;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_global_queue(0, 0), ^{
         page[@"AXChildren"] = @[@{@"AXRole": @"AXHeading"}];
@@ -295,7 +301,7 @@ static void checkTreeRequest(void) {
     CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
     prepareTree(app, pid);
     assert(CFAbsoluteTimeGetCurrent() - start > .15 && webTreeReady(app));
-    assert(pidEnhanced(pid) && sets == 4);
+    assert(pidEnhanced(pid, NULL) && sets == 4);
     prepareTree(app, pid);
     assert(sets == 4);
     for (NSString *bundle in @[@"org.chromium.Chromium", @"com.vivaldi.Vivaldi", @"com.operasoftware.Opera",
@@ -341,6 +347,24 @@ static void checkPickedWindow(void) {
     char *raw = rd_ax(getpid(), -500, 0, 400, 300, NULL, true);
     assert(raw && strstr(raw, "Selected body") && !strstr(raw, "Wrong window"));
     rd_free(raw);
+    // The app was enabled earlier. A newly selected window still needs
+    // its own readiness check, without looking at the focused window.
+    NSMutableDictionary *loading = [@{@"AXRole":@"AXWebArea", @"loading":@2, @"AXPosition":other,
+        @"AXSize":extent, @"AXChildren":@[
+            @{@"AXRole":@"AXStaticText", @"AXPosition":other, @"AXSize":extent, @"AXValue":@"Late checkpoint"},
+            @{@"AXRole":@"AXTextArea", @"AXPosition":other, @"AXSize":extent, @"AXValue":@""}
+        ]} mutableCopy];
+    NSMutableDictionary *lateWindow = [picked mutableCopy];
+    lateWindow[@"AXChildren"] = @[
+        @{@"AXRole":@"AXButton", @"AXPosition":other, @"AXSize":extent, @"AXTitle":@"Zoom"}, loading
+    ];
+    windows[1] = lateWindow;
+    int priorSets = sets;
+    raw = rd_ax(getpid(), -500, 0, 400, 300, NULL, true);
+    assert(raw && strstr(raw, "Late checkpoint") && strstr(raw, "AXTextArea") && !strstr(raw, "Wrong window"));
+    assert(sets == priorSets);
+    rd_free(raw);
+    windows[1] = picked;
     [windows addObject:picked];
     assert(!rd_ax(getpid(), -500, 0, 400, 300, NULL, true));
     [windows removeLastObject];
